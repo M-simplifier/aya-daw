@@ -49,7 +49,7 @@ foreach ($ayaFolder in @('web','examples')) { Get-ChildItem -LiteralPath (Join-P
 foreach ($ayaName in @('launch.ps1','stop.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $ayaName) -Destination (Join-Path $ayaStage 'scripts') -Force }
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'audio-*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'developer-guide.*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
-foreach ($ayaName in @('INTERFACES.md','score-cli.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\$ayaName") -Destination (Join-Path $ayaStage 'docs') -Force }
+foreach ($ayaName in @('INTERFACES.md','score-cli.md','motif-score.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\$ayaName") -Destination (Join-Path $ayaStage 'docs') -Force }
 foreach ($ayaName in @('runtime-lock.json','GMP-REPLACEMENT.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot ('third-party\'+$ayaName)) -Destination (Join-Path $ayaStage 'third-party') -Force }
 Copy-Item -LiteralPath $ayaRuntime.Source -Destination (Join-Path $ayaStage 'third-party\sources') -Force
 $ayaPending = [System.Collections.Generic.Queue[string]]::new()

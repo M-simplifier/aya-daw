@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blankProject, makePattern, makeClip, makeTrack, moveClip, resizeClip, duplicateClip, detachClip,
+import {blankProject, makePattern, makeClip, makeTrack, editTrack, moveClip, resizeClip, duplicateClip, detachClip,
   removeTrack, reorderTrack, moveNotes, resizeNote, putAutomation, History} from '../../web/model.js';
 import {CompileQueue} from '../../web/api.js';
 
@@ -37,6 +37,19 @@ test('track order changes without rewriting musical references; removing a track
   const reordered=reorderTrack(next,track.id,-1);assert.equal(reordered.tracks[0].id,track.id);
   assert.equal(reordered.clips[0].trackId,project.tracks[0].id);
   const removed=removeTrack(reordered,project.tracks[0].id);assert.equal(removed.clips.length,0);assert.equal(removed.patterns.length,1);
+});
+
+test('growl tracks start with a tempo-locked patch and preserve edited rate through history',()=>{
+  const original=score(),track=makeTrack(1,'wobble');
+  assert.equal(track.instrument,'wobble');assert.equal(track.name,'グロウル');
+  assert.equal(track.patch.wobbleRate,2);assert.equal(track.patch.delaySend,0);
+  const project={...original,tracks:[...original.tracks,track]},history=new History(project);
+  const edited=editTrack(project,track.id,{patch:{...track.patch,wobbleRate:3}});
+  history.commit(edited,'wobble rate');
+  assert.equal(history.present.tracks[1].patch.wobbleRate,3);
+  history.undo();assert.equal(history.present.tracks[1].patch.wobbleRate,2);
+  history.redo();assert.equal(history.present.tracks[1].patch.wobbleRate,3);
+  assert.equal(history.present.tracks[1].patch.cutoff,track.patch.cutoff);
 });
 
 test('group note drag preserves relative time and fractional pitch even at all domain boundaries',()=>{

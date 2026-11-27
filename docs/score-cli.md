@@ -20,16 +20,18 @@ Windows版の配布フォルダーで PowerShell を開いて実行します。�
 | --- | --- | --- |
 | 譜面 | `version: 1`、`id`、`title`、`tempo`、`bars`、`beatsPerBar: 4`、`masterGain`、`tracks`、`patterns`、`clips` | `assets` |
 | トラック | `id`、`name`、`instrument`、`gain`、`pan` | `color` （`#RRGGBB`）、`patch`、`automation`、`asset` |
-| 音型 | `id`、`length` | `name`、`notes` または `generator`、`transforms` |
+| 音型 | `id`、`length` | `name`、`notes`・`generator`・`motif` のいずれか、`transforms` |
 | クリップ | `track`、`pattern`、`at` | `length`、`transpose`、`gain` |
 | 素材 | `id`、`file` | `name` |
 
 - 時刻の単位は四分音符1拍です。曲の先頭は0拍で、2小節目の先頭は4拍です。音型内の音符は `[開始拍, 長さ, 音高, 強さ]` で、音型の先頭から数えます。長さを省略したクリップは元の音型と同じ長さになります。
 - 音高はMIDI半音番号をそのまま使います。60はC4、69はA4です。基準周波数は440 Hzで、音高 `p` の周波数は `440 * 2 ** ((p - 69) / 12)` です。60.25はC4より25セント高くなります。移調も半音単位で、音符の強さとクリップの `gain` の積は0〜1です。
-- 楽器は `bass`、`pad`、`bell`、`lead`、`pluck`、`kick`、`snare`、`hat`、`sample` です。`sample` トラックの `asset` には素材のIDを書きます。素材の `file` は譜面から見た相対パスで、元のWAVは `.aya` に埋め込まれます。
+- 楽器は `bass`、`pad`、`bell`、`lead`、`pluck`、`kick`、`snare`、`hat`、`sample`、`wobble` です。`sample` トラックの `asset` には素材のIDを書きます。素材の `file` は譜面から見た相対パスで、元のWAVは `.aya` に埋め込まれます。
 - `patch` には変えたい項目だけを書きます。たとえば `{"attack":0.02,"cutoff":2400,"delaySend":0}` です。既定値は `schema` の `patchDefaults` で確認できます。ディレイは曲のテンポで4秒以内です。
+- `wobble` は `patch.wobbleRate` で四分音符1拍あたりのうねりの回数を変えます。たとえば `3` は八分三連の間隔です。[グロウルの設定例](audio-wobble.md)
 - オートメーションはトラック内で指定します。たとえば `{"parameter":"cutoff","points":[[0,1200],[8,6000]]}` です。点の時刻は曲の先頭から数え、同じ拍を重ねず昇順に並べます。`gain` と `pan` も指定できます。
 - 生成規則 `generator` と変形 `transforms` は、Ayaのプロジェクトと同じ項目を使います。生成に使う既定の音階は12分割の `[0,2,3,5,7,8,10]` です。各項目は [Ayaのデータ形式](INTERFACES.md#project-json-v1) と `schema` で確認できます。
+- `motif` には音高の列と拍のまとまりを書きます。同じ四音を `3+3+1+1` と `1+1+3+3` に乗せる例から試せます。[モチーフの譜面記法](motif-score.md)
 
 曲・トラック・音型・素材のIDは、譜面全体で重複を避けます。たとえばトラックのIDが `piano` なら、そこから参照する素材のIDには `piano-wav` といった別名を使います。同じ譜面をビルドし直すと、音符とクリップにも同じIDが付きます。項目の並びを変えたときは、該当する音符やクリップの自動IDが変わることがあります。
 

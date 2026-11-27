@@ -70,10 +70,16 @@ toAudioPlan compilation = do
              (resolvedFrequency note) (resolvedVelocity note))
 
 audioPatch :: Patch -> Audio.AudioPatch
-audioPatch patch = Audio.AudioPatch (patchAttack patch) (patchRelease patch) (patchCutoff patch)
-  (patchResonance patch) (patchTone patch) (patchDelaySend patch) (patchDelayBeats patch) (patchDelayFeedback patch)
+audioPatch patch = Audio.AudioPatch
+  { Audio.patchAttack = patchAttack patch, Audio.patchRelease = patchRelease patch
+  , Audio.patchCutoff = patchCutoff patch, Audio.patchResonance = patchResonance patch
+  , Audio.patchTone = patchTone patch, Audio.patchDelaySend = patchDelaySend patch
+  , Audio.patchDelayBeats = patchDelayBeats patch, Audio.patchDelayFeedback = patchDelayFeedback patch
+  , Audio.patchWobbleRate = patchWobbleRate patch
+  }
 
 audioInstrument :: Instrument -> Audio.Instrument
 audioInstrument instrument = case instrument of
   Bass -> Audio.Bass; Pad -> Audio.Pad; Bell -> Audio.Bell; Lead -> Audio.Lead; Pluck -> Audio.Pluck
   Kick -> Audio.Kick; Snare -> Audio.Snare; Hat -> Audio.Hat; Sample -> Audio.Sample
+  Wobble -> Audio.Wobble

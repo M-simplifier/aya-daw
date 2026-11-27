@@ -11,12 +11,14 @@ module Aya.Project
   ) where
 
 import Data.Aeson
+import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (Parser)
 import Data.Char (toLower)
 import Data.Ratio ((%))
 import Data.Scientific (fromFloatDigits, base10Exponent, coefficient)
 import Data.Text (Text)
 import GHC.Generics (Generic)
+import qualified Aya.Audio.Types as Audio
 
 newtype Id = Id { unId :: Text }
   deriving stock (Eq, Ord, Show)
@@ -46,7 +48,7 @@ jsonFields :: Int -> Options
 jsonFields prefix = defaultOptions { fieldLabelModifier = lower . drop prefix }
   where lower [] = []; lower (c:cs) = toLower c : cs
 
-data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample
+data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 data GeneratorKind = Euclid | Arpeggio | Chords
   deriving stock (Eq, Ord, Show, Enum, Bounded)
@@ -72,7 +74,7 @@ parseTag name tag = withText name $ \value -> case lookup value [(tag choice,cho
 instrumentTag :: Instrument -> Text
 instrumentTag instrument = case instrument of
   Bass -> "bass"; Pad -> "pad"; Bell -> "bell"; Lead -> "lead"; Pluck -> "pluck"
-  Kick -> "kick"; Snare -> "snare"; Hat -> "hat"; Sample -> "sample"
+  Kick -> "kick"; Snare -> "snare"; Hat -> "hat"; Sample -> "sample"; Wobble -> "wobble"
 generatorTag :: GeneratorKind -> Text
 generatorTag kind = case kind of Euclid -> "euclid"; Arpeggio -> "arpeggio"; Chords -> "chords"
 transformTag :: TransformKind -> Text
@@ -115,10 +117,16 @@ instance FromJSON Track where parseJSON = genericParseJSON (jsonFields 5)
 data Patch = Patch
   { patchAttack :: Double, patchRelease :: Double, patchCutoff :: Double
   , patchResonance :: Double, patchTone :: Double, patchDelaySend :: Double
-  , patchDelayBeats :: Double, patchDelayFeedback :: Double
+  , patchDelayBeats :: Double, patchDelayFeedback :: Double, patchWobbleRate :: Double
   } deriving stock (Eq, Show, Generic)
-instance ToJSON Patch where toJSON = genericToJSON (jsonFields 5)
-instance FromJSON Patch where parseJSON = genericParseJSON (jsonFields 5)
+instance ToJSON Patch where
+  toJSON patch = case genericToJSON (jsonFields 5) patch of
+    Object fields | patchWobbleRate patch == Audio.defaultWobbleRate -> Object (KeyMap.delete "wobbleRate" fields)
+    value -> value
+instance FromJSON Patch where
+  parseJSON = withObject "Patch" $ \fields ->
+    genericParseJSON (jsonFields 5) (Object (KeyMap.union fields defaults))
+    where defaults = KeyMap.singleton "wobbleRate" (toJSON Audio.defaultWobbleRate)
 
 data Pattern = Pattern
   { patternId :: Id, patternName :: Text, patternLength :: Beat
@@ -183,14 +191,15 @@ problem :: Text -> Text -> Text -> [DomainError]
 problem path code message = [DomainError path code message]
 
 defaultPatch :: Patch
-defaultPatch = Patch 0.01 0.35 7000 0.12 0.5 0.15 0.75 0.32
+defaultPatch = Patch 0.01 0.35 7000 0.12 0.5 0.15 0.75 0.32 Audio.defaultWobbleRate
 
 defaultTrack :: Id -> Text -> Instrument -> Track
 defaultTrack ident name instrument = Track ident name "#77b8ac" instrument 0.55 0 False False defaultPatch Nothing []
 
 instrumentNames :: [(Instrument, Text)]
 instrumentNames = [(Bass,"ベース"),(Pad,"パッド"),(Bell,"ベル"),(Lead,"リード"),
-  (Pluck,"プラック"),(Kick,"キック"),(Snare,"スネア"),(Hat,"ハット"),(Sample,"サンプル")]
+  (Pluck,"プラック"),(Kick,"キック"),(Snare,"スネア"),(Hat,"ハット"),(Sample,"サンプル"),
+  (Wobble,"グロウル")]
 
 emptyProject :: Project
 emptyProject = Project 1 (Id "aya-project") "無題の曲" 108 4 (beat (32 % 1)) 0.75

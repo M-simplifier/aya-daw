@@ -32,8 +32,10 @@ then export a stereo mix or individual track stems.
 6. Save before leaving. **Close.cmd** closes both the local server and its audio
    worker; closing only the browser tab leaves the app available to reopen.
 
-Built-in sounds include bass, pad, bell, lead, pluck, kick, snare and hat, plus a
-WAV sample instrument. Pitch remains continuous; EDO scales are not rounded to
+Built-in sounds include bass, pad, bell, lead, pluck, kick, snare, hat, a
+WAV sample instrument and a tempo-synced growl. Set the growl's rate and shape
+in the Sound inspector or use the [Wobble preset recipes](docs/audio-wobble.md).
+Pitch remains continuous; EDO scales are not rounded to
 12-tone MIDI notes. PC keyboard performance can be recorded as notes. Undo,
 redo, local recovery, clip looping, mute/solo, delay and gain/pan/cutoff
 automation use the same project model.

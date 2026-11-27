@@ -28,14 +28,19 @@ try {
   }
   const bootstrap=await api('bootstrap');assert.equal(bootstrap.project.lengthBeats,160);assert.equal(bootstrap.project.tracks.length,7);
   assert.equal(bootstrap.engine.available,true);assert.equal(bootstrap.engine.sampleRate,48000);
+  assert.ok(bootstrap.instruments.some(instrument=>instrument.id==='wobble'));
   const fixture=await fs.mkdtemp(path.join(packageRoot,'.work','score-'));
   let wave;
   try {
     const {example}=scoreCommand(['schema'],fixture);
+    const [track]=example.tracks;
+    track.instrument='wobble';track.patch={tone:.69,resonance:.76,cutoff:4400,wobbleRate:3,delaySend:0};
+    for(const note of example.patterns[0].notes) note[2]-=24;
     await fs.writeFile(path.join(fixture,'score.json'),JSON.stringify(example));
     const built=scoreCommand(['build','score.json','project.aya'],fixture);
     const {project}=JSON.parse(await fs.readFile(path.join(fixture,'project.aya'),'utf8'));
     assert.equal(project.clips[0].patternId,project.clips[1].patternId);
+    assert.equal(project.tracks[0].patch.wobbleRate,3);
     const compilation=await api('compile',project);
     assert.equal(compilation.resolved.notes.length,built.resolvedNotes);
     const pitch=example.patterns[0].notes[1][2];

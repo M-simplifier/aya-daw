@@ -76,7 +76,11 @@ seed, so linked clip repetitions share the same resolved pattern. Linked edits
 affect all referring clips; making a source independent allocates new IDs.
 
 Resolved = {patterns:[{id,length,notes:[Note]}], notes:[{id,trackId,clipId,start,duration,pitch,frequency,velocity}], lengthBeats:number}.
-Track instrument IDs initially: bass, pad, bell, lead, pluck, kick, snare, hat, sample.
+Track instrument IDs are `bass`, `pad`, `bell`, `lead`, `pluck`, `kick`, `snare`,
+`hat`, `sample` and `wobble`. The optional `patch.wobbleRate` is a finite number
+from 0.5 to 4 cycles per quarter note. The default is 2. Wobble uses `tone`
+for the metallic bite, `resonance` for formant emphasis and `cutoff` for
+the upper layers. The instrument starts its cycle at each note onset.
 
 `Aya.EnginePlan` translates admitted music to `Aya.Audio` using integer frame
 boundaries rounded once at 48 kHz. Simultaneous resolved notes are ordered by

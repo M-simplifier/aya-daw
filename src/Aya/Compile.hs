@@ -5,6 +5,7 @@ module Aya.Compile
   ) where
 
 import Aya.Project
+import qualified Aya.Audio.Types as Audio
 import Data.Aeson (ToJSON(..), object, (.=))
 import Data.Bits (xor)
 import Data.Char (isAlphaNum)
@@ -142,6 +143,7 @@ validatePatch tempo path patch = concat
   , r "tone" 0 1 (patchTone patch), r "delaySend" 0 1 (patchDelaySend patch)
   , r "delayBeats" 0.03125 8 (patchDelayBeats patch)
   , r "delayFeedback" 0 0.92 (patchDelayFeedback patch)
+  , r "wobbleRate" Audio.wobbleRateMin Audio.wobbleRateMax (patchWobbleRate patch)
   , check (patchDelayBeats patch * 60 / tempo > 4) (path <> ".patch.delayBeats") "delay-capacity" "ディレイの実時間は4秒以内にしてください。"
   ] where r name = range (path <> ".patch." <> name)
 

@@ -1,4 +1,4 @@
-import {INSTRUMENTS, COLORS, clone, clamp, snap, uid, number, makeTrack, blankProject, makePattern, makeClip,
+import {INSTRUMENTS, DEFAULT_WOBBLE_RATE, COLORS, clone, clamp, snap, uid, number, makeTrack, blankProject, makePattern, makeClip,
   editTrack, editPattern, editClip, moveClip, resizeClip, duplicateClip, detachClip, removeTrack, reorderTrack,
   moveNotes, resizeNote, removeNotes, putAutomation, History, pitchLabel, beatLabel} from './model.js';
 import {api, CompileQueue} from './api.js';
@@ -212,9 +212,11 @@ function renderGenerator(g,pattern) {
 function renderSoundInspector(track) {
   if(!track) return '<p class="inspector-note">トラックを追加して音色を選びます。</p><button class="wide-button" data-action="add-track">＋ トラック</button>';
   const patch=track.patch,asset=project.assets.find(a=>a.id===track.assetId);
+  const wobble=track.instrument==='wobble';
+  const growlControls=wobble?`${rangeField('うねりの速さ（回／拍）','patch','wobbleRate',patch.wobbleRate??DEFAULT_WOBBLE_RATE,.5,4,.01)}<p class="inspector-note">2なら八分音符ごとに一巡します。音符の頭でうねりが始まります。</p>`:'';
   return `<section><h3 class="inspector-heading">トラック <small>TRACK</small></h3><div class="track-detail-heading"><input type="color" data-scope="track" data-field="color" value="${esc(track.color)}" aria-label="トラックの色"><input type="text" data-scope="track" data-field="name" value="${esc(track.name)}" aria-label="トラック名"></div>${field('楽器',`<select data-scope="track" data-field="instrument">${instruments.map(i=>option(i.id,i.name,track.instrument)).join('')}</select>`)}${track.instrument==='sample'?`<button class="wide-button" data-action="import-wav">WAV素材を読み込む</button>${asset?`<p class="asset-info">${esc(asset.name)}<br>${asset.sampleRate??48000} Hz · ${asset.channels??'?'}ch${asset.frames?` · ${fmt(asset.frames/(asset.sampleRate??48000))}秒`:''}</p>`:'<p class="inspector-note emphasis">WAV素材を読み込むと演奏できます。</p>'}`:''}${rangeField('音量','track','gain',track.gain,0,2)}${rangeField('定位　左 ← → 右','track','pan',track.pan,-1,1)}<div class="track-actions"><div><button data-action="track-up">↑ 上へ</button><button data-action="track-down">↓ 下へ</button></div><button class="text-danger" data-action="delete-track">削除</button></div></section>
-    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField('余韻（秒）','patch','release',patch.release,.005,20,.005)}${rangeField('明るさ','patch','tone',patch.tone,0,1)}</section>
-    <section><h3 class="inspector-heading">フィルター <small>FILTER</small></h3>${rangeField('開き（Hz）','patch','cutoff',patch.cutoff,20,20000,10)}${rangeField('共鳴','patch','resonance',patch.resonance,0,1)}</section>
+    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField('余韻（秒）','patch','release',patch.release,.005,20,.005)}${rangeField(wobble?'金属的な歯切れ':'明るさ','patch','tone',patch.tone,0,1)}${growlControls}</section>
+    <section><h3 class="inspector-heading">フィルター <small>FILTER</small></h3>${rangeField('開き（Hz）','patch','cutoff',patch.cutoff,20,20000,10)}${rangeField(wobble?'母音の共鳴':'共鳴','patch','resonance',patch.resonance,0,1)}</section>
     <section><h3 class="inspector-heading">繰り返す余韻 <small>DELAY</small></h3>${rangeField('送る量','patch','delaySend',patch.delaySend,0,1)}${field('間隔（拍）',`<select data-scope="patch" data-field="delayBeats">${[[.03125,'1/32拍'],[.0625,'1/16拍'],[.125,'1/8拍'],[.25,'1/4拍'],[.3333333333,'1/3拍'],[.5,'1/2拍'],[.75,'3/4拍'],[1,'1拍'],[1.5,'1.5拍'],[2,'2拍'],[4,'4拍'],[8,'8拍']].filter(([v])=>v*60/project.tempo<=4).map(([v,label])=>option(v,label,patch.delayBeats)).join('')}</select>`)}${rangeField('繰り返しの量','patch','delayFeedback',patch.delayFeedback,0,.92)}</section>`;
 }
 

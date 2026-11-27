@@ -1,5 +1,5 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Score (Score(..), AssetSource(..), ProjectFile(..), scoreSchema) where
+module Score (Score(..), AssetSource(..), ProjectFile(..), ContourInput, solveContour, scoreSchema) where
 
 import Aya.Project
 import Control.Monad (unless, when)
@@ -7,9 +7,12 @@ import Data.Aeson
 import qualified Data.Aeson.KeyMap as Keys
 import Data.Aeson.Types (JSONPathElement(..), Parser)
 import Data.Char (isHexDigit)
+import Data.List.NonEmpty (NonEmpty(..))
+import qualified Data.List.NonEmpty as NonEmpty
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
-import Data.Scientific (toRealFloat)
+import Data.Ratio ((%))
+import Data.Scientific (fromFloatDigits, toRealFloat)
 import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -23,6 +26,86 @@ data AssetSource = AssetSource
   , sourceFile :: FilePath
   , sourceName :: Text
   }
+
+data Motif = Motif
+  { motifUnit :: Beat
+  , motifCells :: [MotifCell]
+  , motifGate :: Rational
+  , motifPairMidpoint :: Rational
+  }
+
+data MotifCell = MotifCell !Integer !CellSound
+data CellSound = Rest | Attack !Double !Double
+
+newtype ContourInput = ContourInput (NonEmpty (NonEmpty Stress))
+
+data Stress = Stress !Rational !(NonEmpty Rational)
+
+data Ending = Ending !Rational !(NonEmpty ContourPath)
+
+data ContourPath = ContourPath
+  { pathCost :: !Rational
+  , pathLastInterval :: !Rational
+  , pathReversedPitches :: !(NonEmpty Rational)
+  }
+
+instance FromJSON ContourInput where
+  parseJSON = strictObject "contour request" ["phrases"] $ \fields ->
+    ContourInput <$> fieldWith fields "phrases"
+      (nonEmptyItems "phrases" 16 (nonEmptyItems "stresses" 64 parseStress))
+
+parseStress :: Value -> Parser Stress
+parseStress = strictObject "stress" stressKeys $ \fields -> do
+  suggested <- fieldWith fields "suggested" pitch
+  allowed <- fieldWith fields "allowed" (nonEmptyItems "allowed pitches" 16 pitch)
+  pure (Stress suggested (NonEmpty.sort (NonEmpty.nub allowed)))
+  where pitch value = toRational . fromFloatDigits <$> numberInRange 0 127 value
+
+nonEmptyItems :: String -> Int -> (Value -> Parser a) -> Value -> Parser (NonEmpty a)
+nonEmptyItems label limit parse value = do
+  values <- items label limit (const parse) value
+  maybe (fail ("Expected at least one entry in " <> label)) pure (NonEmpty.nonEmpty values)
+
+solveContour :: ContourInput -> NonEmpty (NonEmpty Double)
+solveContour (ContourInput phrases) = solvePhrase <$> phrases
+
+-- Future costs depend on the last pitch and interval. Keep the cheapest prefix
+-- for each of those pairs. Endings sort by pitch, and paths by last interval.
+solvePhrase :: NonEmpty Stress -> NonEmpty Double
+solvePhrase (Stress firstAim firstChoices :| remaining) =
+  fromRational <$> NonEmpty.reverse (pathReversedPitches winner)
+  where
+    initial = (firstAim, start <$> firstChoices)
+    start pitch = Ending pitch (ContourPath (2 * abs (pitch - firstAim)) 0 (pitch :| []) :| [])
+    (_, endings) = foldl' advance initial remaining
+    winner = cheapest (endings >>= \(Ending _ paths) -> paths)
+
+    advance (priorAim, priorEndings) (Stress aim choices) = (aim, newEnding <$> choices)
+      where
+        desiredInterval = aim - priorAim
+        newEnding pitch = Ending pitch (bestPrefix pitch <$> NonEmpty.reverse priorEndings)
+        bestPrefix pitch (Ending priorPitch paths) = cheapest (extend <$> NonEmpty.reverse paths)
+          where
+            interval = pitch - priorPitch
+            pitchCost = 3 * abs (pitch - aim)
+            -- Match the original bridge's ties by preferring the larger prior interval here.
+            extend path = ContourPath
+              (pathCost path + pitchCost + motionCost (pathLastInterval path) interval desiredInterval)
+              interval (NonEmpty.cons pitch (pathReversedPitches path))
+
+cheapest :: NonEmpty ContourPath -> ContourPath
+cheapest (first :| rest) = foldl' choose first rest
+  where choose best candidate
+          | pathCost candidate < pathCost best = candidate
+          | otherwise = best
+
+motionCost :: Rational -> Rational -> Rational -> Rational
+motionCost previous interval desired =
+  2 * abs (interval - desired) + (max 0 (abs interval - 7)) ^ (2 :: Int) + recovery
+  where
+    recovery
+      | abs previous >= 5 && interval /= 0 && (signum previous == signum interval || abs interval > 3) = 11
+      | otherwise = 0
 
 -- The browser saves an envelope and also accepts the bare project examples.
 newtype ProjectFile = ProjectFile Project
@@ -77,12 +160,19 @@ scoreKeys, trackKeys, assetKeys, patternKeys, clipKeys, patchKeys, generatorKeys
 scoreKeys = ["version","title","id","tempo","bars","beatsPerBar","masterGain","tracks","assets","patterns","clips"]
 trackKeys = ["id","name","instrument","gain","pan","color","asset","patch","automation"]
 assetKeys = ["id","file","name"]
-patternKeys = ["id","name","length","notes","generator","transforms"]
+patternKeys = ["id","name","length","notes","generator","motif","transforms"]
 clipKeys = ["track","pattern","at","length","transpose","gain"]
-patchKeys = ["attack","release","cutoff","resonance","tone","delaySend","delayBeats","delayFeedback"]
+patchKeys = ["attack","release","cutoff","resonance","tone","delaySend","delayBeats","delayFeedback","wobbleRate"]
 generatorKeys = ["kind","steps","pulses","rotation","root","octaves","gate","seed","degrees","velocity"]
 transformKeys = ["kind","amount"]
 automationKeys = ["parameter","points"]
+
+motifRequired, motifOptional :: [Key]
+motifRequired = ["unit","cells","pitches"]
+motifOptional = ["velocities","gate","swing","rotateCells"]
+
+stressKeys :: [Key]
+stressKeys = ["suggested", "allowed"]
 
 parseTrack :: Value -> Parser Track
 parseTrack = strictObject "track" trackKeys $ \fields -> do
@@ -108,6 +198,7 @@ parsePatch = strictObject "patch" patchKeys $ \fields -> do
         <*> setting "cutoff" patchCutoff <*> setting "resonance" patchResonance
         <*> setting "tone" patchTone <*> setting "delaySend" patchDelaySend
         <*> setting "delayBeats" patchDelayBeats <*> setting "delayFeedback" patchDelayFeedback
+        <*> setting "wobbleRate" patchWobbleRate
 
 parseAutomation :: Value -> Parser Automation
 parseAutomation = strictObject "automation lane" automationKeys $ \fields ->
@@ -131,22 +222,115 @@ parsePattern :: Int -> Value -> Parser Pattern
 parsePattern index = strictObject "pattern" patternKeys $ \fields -> do
   ident <- fields .: "id"
   name <- fields .:? "name" .!= unId ident
-  lengthBeats <- fieldWith fields "length" projectBeat
+  exactLength <- fields .: "length"
+  lengthBeats <- serializedBeat exactLength <?> Key "length"
+  when (Keys.member "motif" fields && any (`Keys.member` fields) ["notes", "generator"])
+    (fail "Choose one of notes, generator, or motif for this pattern" <?> Key "motif")
   notes <- fromMaybe [] <$> optionalWith fields "notes" (items "notes" 32768 (parseNote index))
   generator <- optionalWith fields "generator" (nativeObject "generator" generatorKeys)
   when (isJust generator && not (null notes)) (fail "Choose notes or a generator for this pattern")
+  motif <- optionalWith fields "motif" (parseMotif exactLength)
   transforms <- fromMaybe [] <$> optionalWith fields "transforms"
     (items "transforms" 32 (const (nativeObject "transform" transformKeys)))
-  pure (Pattern ident name lengthBeats notes generator transforms)
+  pure (Pattern ident name lengthBeats (maybe notes (motifNotes index) motif) generator transforms)
+
+parseMotif :: Beat -> Value -> Parser Motif
+parseMotif lengthBeats = strictObject "motif" (motifRequired ++ motifOptional) $ \fields -> do
+  unit <- beat <$> fieldWith fields "unit" positiveRatio
+  pulses <- fieldWith fields "cells" (items "cells" 32768 (const positiveInteger))
+  let cellCount = length pulses
+      totalPulses = foldl' (\total count -> total + toInteger count) 0 pulses
+  when (cellCount == 0) (fail "A motif needs at least one cell" <?> Key "cells")
+  when (fromInteger totalPulses * unit > lengthBeats)
+    (fail "Motif cells extend past the pattern length" <?> Key "cells")
+  pitches <- fieldWith fields "pitches" (cellValues "pitch or null" cellCount parsePitch)
+  velocities <- fromMaybe (replicate cellCount 0.8) <$> optionalWith fields "velocities"
+    (cellValues "velocity" cellCount (numberInRange 0 1))
+  gate <- fromMaybe 1 <$> optionalWith fields "gate" positiveRatio
+  when (gate > 1) (fail "Gate must be greater than 0 and at most 1" <?> Key "gate")
+  midpoint <- fromMaybe 1 <$> optionalWith fields "swing" parsePairMidpoint
+  rotation <- fromMaybe 0 <$> optionalWith fields "rotateCells" parseJSON
+  let splitIndex = (cellCount - rotation `mod` cellCount) `mod` cellCount
+      (before, after) = splitAt splitIndex pulses
+      cells = zipWith3 makeCell (after ++ before) pitches velocities
+  pure (Motif unit cells gate midpoint)
+  where
+    cellValues label count parse = withArray label $ \values -> do
+      unless (Vector.length values == count) (fail ("Expected one " <> label <> " per cell"))
+      Vector.toList <$> Vector.imapM (\index value -> parse value <?> Index index) values
+    parsePitch Null = pure Nothing
+    parsePitch value = Just <$> numberInRange 0 127 value
+    makeCell pulses pitch velocity = MotifCell (toInteger pulses) (maybe Rest (`Attack` velocity) pitch)
+
+numberInRange :: Double -> Double -> Value -> Parser Double
+numberInRange lo hi value = do
+  number <- finiteNumber value
+  unless (number >= lo && number <= hi)
+    (fail ("Expected a number between " <> show lo <> " and " <> show hi))
+  pure number
+
+positiveInteger :: Value -> Parser Int
+positiveInteger value = do
+  integer <- parseJSON value
+  unless (integer > 0) (fail "Expected a positive integer")
+  pure integer
+
+positivePair :: Value -> Parser (Integer, Integer)
+positivePair = withArray "a pair of positive integers" $ \pair -> case Vector.toList pair of
+  [first, second] -> (,) <$> (part first <?> Index 0) <*> (part second <?> Index 1)
+  _ -> fail "Expected a pair of positive integers"
+  where part = fmap toInteger . positiveInteger
+
+positiveRatio :: Value -> Parser Rational
+positiveRatio value@(Number _) = do
+  position <- parseJSON value :: Parser Beat
+  unless (position > 0) (fail "Expected a positive number or [numerator, denominator]")
+  pure (toRational position)
+positiveRatio value = uncurry (%) <$> positivePair value
+
+parsePairMidpoint :: Value -> Parser Rational
+parsePairMidpoint value = do
+  (first, second) <- positivePair value
+  pure (2 * first % (first + second))
+
+motifNotes :: Int -> Motif -> [Note]
+motifNotes patternIndex motif = go 0 0 (motifCells motif)
+  where
+    totalPulses = foldl' (\total (MotifCell count _) -> total + count) 0 (motifCells motif)
+    pulseTime pulse = motifUnit motif * beat position
+      where position
+              | odd pulse && pulse < totalPulses = fromInteger (pulse - 1) + motifPairMidpoint motif
+              | otherwise = fromInteger pulse
+    go _ _ [] = []
+    go index pulse (MotifCell count sound : rest) = case sound of
+      Rest -> following
+      Attack pitch velocity -> Note (scoreNoteId patternIndex index) start (end - start) pitch velocity : following
+      where
+        nextPulse = pulse + count
+        following = go (index + 1) nextPulse rest
+        exactStart = pulseTime pulse
+        exactEnd = exactStart + beat (motifGate motif) * (pulseTime nextPulse - exactStart)
+        start = motifProjectBeat exactStart
+        end = motifProjectBeat exactEnd
+
+-- Use one decimal grid for both interval ends. Independently rounding the
+-- start and duration through Double can make an exact fit exceed its cell.
+-- At Aya's maximum pattern length, these decimals survive a project round trip.
+motifProjectBeat :: Beat -> Beat
+motifProjectBeat position = beat (floor (toRational position * fromInteger resolution) % resolution)
+  where resolution = 1000000000000
 
 parseNote :: Int -> Int -> Value -> Parser Note
 parseNote patternIndex noteIndex = withArray "[start, duration, pitch, velocity]" $ \row ->
   case Vector.toList row of
     [start, duration, pitch, velocity] ->
-      Note (Id ("score.note." <> rowNumber patternIndex <> "." <> rowNumber noteIndex))
+      Note (scoreNoteId patternIndex noteIndex)
         <$> (projectBeat start <?> Index 0) <*> (projectBeat duration <?> Index 1)
         <*> (finiteNumber pitch <?> Index 2) <*> (finiteNumber velocity <?> Index 3)
     _ -> fail "Expected [start, duration, pitch, velocity]"
+
+scoreNoteId :: Int -> Int -> Id
+scoreNoteId patternIndex noteIndex = Id ("score.note." <> rowNumber patternIndex <> "." <> rowNumber noteIndex)
 
 parseClip :: (Text -> Id) -> Map.Map Id Beat -> Int -> Value -> Parser Clip
 parseClip makeId patternLengths index = strictObject "clip" clipKeys $ \fields -> do
@@ -186,9 +370,10 @@ rowNumber = Text.pack . show . (+ 1)
 -- Project files serialize beats through Double. Validate that same precision
 -- before writing, so playback and inspection use the admitted timing.
 projectBeat :: Value -> Parser Beat
-projectBeat value = do
-  position <- parseJSON value
-  parseJSON (toJSON (position :: Beat))
+projectBeat value = parseJSON value >>= serializedBeat
+
+serializedBeat :: Beat -> Parser Beat
+serializedBeat = parseJSON . toJSON
 
 finiteNumber :: Value -> Parser Double
 finiteNumber = withScientific "number" $ \value ->
@@ -222,22 +407,37 @@ items label limit parse = withArray label $ \values -> do
 scoreSchema :: Value
 scoreSchema = object
   [ "version" .= (1 :: Int)
-  , "commands" .= (["build SCORE.json OUTPUT.aya","inspect PROJECT.aya","render PROJECT.aya OUTPUT.wav"] :: [Text])
+  , "commands" .= (["build SCORE.json OUTPUT.aya","inspect PROJECT.aya","render PROJECT.aya OUTPUT.wav",
+                    "contour INPUT.json"] :: [Text])
   , "required" .= object
       [ "score" .= filter (/= "assets") scoreKeys
       , "track" .= take 5 trackKeys, "asset" .= take 2 assetKeys
       , "pattern" .= ["id" :: Text,"length"], "clip" .= take 3 clipKeys
       , "generator" .= generatorKeys, "transform" .= transformKeys, "automation" .= automationKeys
+      , "motif" .= motifRequired
+      , "contour" .= ["phrases" :: Text], "stress" .= stressKeys
       ]
   , "optional" .= object
       [ "score" .= ["assets" :: Text], "track" .= drop 5 trackKeys, "asset" .= ["name" :: Text]
       , "pattern" .= filter (`notElem` ["id","length"]) patternKeys, "clip" .= drop 3 clipKeys
+      , "patch" .= patchKeys, "motif" .= motifOptional
       ]
   , "instruments" .= map fst instrumentNames
   , "generators" .= ([minBound .. maxBound] :: [GeneratorKind])
   , "transforms" .= ([minBound .. maxBound] :: [TransformKind])
   , "automationParameters" .= ([minBound .. maxBound] :: [AutomationParameter])
-  , "patchDefaults" .= defaultPatch
+  , "patchDefaults" .= patchDefaults
+  , "motifExample" .= object
+      [ "id" .= Id "hook", "length" .= (4 :: Int)
+      , "motif" .= object
+          [ "unit" .= ([1, 2] :: [Int]), "cells" .= ([3, 3, 1, 1] :: [Int])
+          , "pitches" .= ([74, 77.25, 72, 69] :: [Double])
+          , "velocities" .= ([0.94, 0.78, 0.87, 0.7] :: [Double])
+          , "gate" .= ([3, 4] :: [Int]), "swing" .= ([2, 1] :: [Int])
+          ]
+      ]
+  , "contourExample" .= object
+      ["phrases" .= [[stress 60 [60], stress 65 [64, 65], stress 68 [68], stress 67 [67]]]]
   , "noteTuple" .= (["startBeat","durationBeat","midiPitch","velocity"] :: [Text])
   , "pointTuple" .= (["absoluteBeat","value"] :: [Text])
   , "pitchHz" .= ("440 * 2 ** ((midiPitch - 69) / 12)" :: Text)
@@ -245,6 +445,11 @@ scoreSchema = object
   , "example" .= example
   ]
   where
+    stress :: Double -> [Double] -> Value
+    stress suggested allowed = object ["suggested" .= suggested, "allowed" .= allowed]
+    patchDefaults = case toJSON defaultPatch of
+      Object defaults -> Object (Keys.insert "wobbleRate" (toJSON (patchWobbleRate defaultPatch)) defaults)
+      value -> value
     example = object
       [ "version" .= (1 :: Int), "title" .= ("Steps" :: Text), "id" .= Id "steps"
       , "tempo" .= (120 :: Int), "bars" .= (2 :: Int), "beatsPerBar" .= (4 :: Int), "masterGain" .= (0.65 :: Double)

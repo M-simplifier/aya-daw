@@ -9,7 +9,8 @@ module Aya.Audio.Kernel
 
 import Aya.Audio.Layout
 import Aya.Audio.Plan
-import Aya.Audio.Types (Frame, sampleRate)
+import Aya.Audio.Types (Frame, Instrument(Wobble), sampleRate)
+import Aya.Audio.Wobble (wobbleSource)
 import Control.Exception (bracket)
 import Control.Monad (when)
 import Data.Bits
@@ -358,6 +359,8 @@ startVoice runtime@Runtime{transport} identity slot kind duration age frequency 
       let mixedSeed = identity `xor` 0x9e3779b97f4a7c15
       writeId voice voiceNoiseSeed (if mixedSeed == 0 then 1 else mixedSeed)
       writeF voice voiceReleaseAge (-1)
+      -- A chased note seeds its modulation from elapsed note frames on first use.
+      writeD voice voiceWobblePhase (-1)
       writeD voice voiceSamplePosition (fromIntegral age)
       let phase = wrapPhase (fromIntegral age*frequency/fromIntegral sampleRate)
       writeD voice voicePhase phase; writeD voice voiceSecondPhase (wrapPhase (phase*1.003)); writeD voice voiceThirdPhase (wrapPhase (phase*0.997))
@@ -489,16 +492,52 @@ renderVoice runtime plan voice = do
     tone <- readD track flatTone
     instrument <- readI track flatInstrument
     let nextFrequency = frequency + 0.003*(targetFrequency-frequency)
-    (sourceLeft,sourceRight) <- instrumentSample runtime plan track voice instrument age nextFrequency tone
-    g <- readD state stateFilterG; damping <- readD state stateFilterDamping
-    filteredLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping (sourceLeft*envelope*velocity)
-    filteredRight <- filterSample voice voiceFilterLowR voiceFilterBandR g damping (sourceRight*envelope*velocity)
+    (filteredLeft,filteredRight) <- if instrument == wobbleOrdinal
+      then do
+        (root,body) <- renderWobble runtime track voice age nextFrequency tone
+        g <- readD state stateFilterG
+        let low = root*envelope*velocity
+            mids = body*envelope*velocity
+            damping = sqrt 2
+        bodyLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping mids
+        bodyRight <- filterSample voice voiceFilterLowR voiceFilterBandR g damping mids
+        pure (low+bodyLeft,low+bodyRight)
+      else do
+        (sourceLeft,sourceRight) <- instrumentSample runtime plan track voice instrument age nextFrequency tone
+        g <- readD state stateFilterG; damping <- readD state stateFilterDamping
+        filteredLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping (sourceLeft*envelope*velocity)
+        filteredRight <- filterSample voice voiceFilterLowR voiceFilterBandR g damping (sourceRight*envelope*velocity)
+        pure (filteredLeft,filteredRight)
     left <- readD state stateMixL; right <- readD state stateMixR
     writeD state stateMixL (left+filteredLeft); writeD state stateMixR (right+filteredRight)
     writeD voice voiceFrequency nextFrequency; writeF voice voiceAge (age+1)
     writeD voice voiceEnvelopeLevel envelope
     when (forcedRelease >= 0) (writeF voice voiceReleaseAge (forcedRelease+1))
 {-# INLINE renderVoice #-}
+
+wobbleOrdinal :: Int32
+wobbleOrdinal = fromIntegral (fromEnum Wobble)
+
+renderWobble :: Runtime -> Ptr Word8 -> Ptr Word8 -> Frame -> Double -> Double -> IO (Double,Double)
+renderWobble runtime track voice age frequency targetTone = do
+  phase <- readD voice voicePhase
+  previousMotion <- readD voice voiceWobblePhase
+  previousTone <- readD voice voiceWobbleTone
+  previousResonance <- readD voice voiceWobbleResonance
+  targetResonance <- readD track flatResonance
+  motionStep <- readD track flatWobbleStep
+  let initial = previousMotion < 0
+      motion = if initial then wrapPhase (fromIntegral age*motionStep) else previousMotion
+      follow previous target = if initial then target else previous+0.006*(target-previous)
+      tone = follow previousTone targetTone
+      resonance = follow previousResonance targetResonance
+      onset = max 0 (1-fromIntegral age/(0.045*fromIntegral sampleRate))
+  writeD voice voicePhase (wrapPhase (phase+frequency/fromIntegral sampleRate))
+  writeD voice voiceWobblePhase (wrapPhase (motion+motionStep))
+  writeD voice voiceWobbleTone tone
+  writeD voice voiceWobbleResonance resonance
+  wobbleSource (sineAt runtime) frequency phase motion tone resonance (onset*onset)
+{-# INLINE renderWobble #-}
 
 filterSample :: Ptr Word8 -> Int -> Int -> Double -> Double -> Double -> IO Double
 filterSample voice lowOffset bandOffset g damping input = do

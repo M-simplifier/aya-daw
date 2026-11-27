@@ -9,8 +9,9 @@ voiceBytes, voiceId, voiceTrackId, voiceActive, voiceTrackSlot, voiceOrigin,
   voiceSecondPhase, voiceFilterLowL, voiceFilterBandL, voiceNoiseSeed,
   voiceReleaseAge, voiceReleaseLevel, voiceSamplePosition,
   voiceSampleInitialized, voiceTargetFrequency, voiceThirdPhase,
-  voiceFilterLowR, voiceFilterBandR, voiceEnvelopeLevel :: Int
-voiceBytes = 176
+  voiceFilterLowR, voiceFilterBandR, voiceEnvelopeLevel, voiceWobblePhase,
+  voiceWobbleTone, voiceWobbleResonance :: Int
+voiceBytes = 200
 voiceId = 0
 voiceTrackId = 8
 voiceActive = 16
@@ -34,6 +35,9 @@ voiceThirdPhase = 144
 voiceFilterLowR = 152
 voiceFilterBandR = 160
 voiceEnvelopeLevel = 168
+voiceWobblePhase = 176
+voiceWobbleTone = 184
+voiceWobbleResonance = 192
 
 stateBytes, stateTrackId, statePlanIndex, stateActive, stateGain, statePan,
   stateCutoff, stateMixL, stateMixR, stateDelayWrite, stateDelayAge,
@@ -77,7 +81,7 @@ transportLastR = 104
 
 flatTrackId, flatInstrument, flatMuted, flatGain, flatPan, flatAttack,
   flatRelease, flatCutoff, flatResonance, flatTone, flatDelaySend,
-  flatDelayFrames, flatSampleIndex, flatDelayFeedback, flatAutomationRanges :: Int
+  flatDelayFrames, flatSampleIndex, flatDelayFeedback, flatAutomationRanges, flatWobbleStep :: Int
 flatTrackId = 0
 flatInstrument = 8
 flatMuted = 12
@@ -93,6 +97,7 @@ flatDelayFrames = 80
 flatSampleIndex = 84
 flatDelayFeedback = 88
 flatAutomationRanges = 96
+flatWobbleStep = 120
 
 flatNoteId, flatNoteTrack, flatNoteStart, flatNoteEnd,
   flatNoteFrequency, flatNoteVelocity :: Int

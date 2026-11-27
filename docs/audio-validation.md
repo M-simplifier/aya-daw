@@ -70,7 +70,7 @@ that an endpoint never glitched outside the observation window.
 ## Allocation and generated code
 
 After warmup, a 4,800-frame sustained-voice block used **32 Haskell heap bytes**.
-A 4,096-frame block containing all nine families, live automation, sample
+A 4,096-frame block containing all ten families, live automation, sample
 interpolation and effects also used **32 bytes**. `getAllocationCounter` measured
 the calling Haskell thread around the production block. Those fixed block-entry
 allocations do not grow per sample in these fixtures. Foreign runtime state is
@@ -87,6 +87,30 @@ claiming an allocation-free executable or a hard realtime guarantee.
 In particular, event-dispatch branches reserve and retract heap space when no
 onset is due, so a fixed net allocation count alone does not establish the
 absence of GC polls. The worker process still runs the ordinary RTS.
+
+## Wobble timing and spectrum
+
+The native selftest projects a sustained 96 Hz note onto its harmonics. At
+120 BPM it observes the expected periods from 0.5 through 4 cycles per quarter
+note, and it checks the tempo conversion again at 90 BPM. It compares an onset
+shifted 1,739 frames off the original cursor and checks continuity at a live
+rate change. It also compares 3.1 kHz and 18 kHz high-note fixtures against
+their expected sine roots after the formants have faded.
+
+At the open part of the cycle, the ratio of harmonic amplitude from 384 to
+4,512 Hz to root amplitude was 2.869 for Wobble and 1.111 for Bass using equal
+patch and mix settings. With Wobble's cutoff at 20 Hz, the upper bands fell
+below 1% of the root amplitude and the fundamental was within `1e-5` of the
+4.4 kHz cutoff case. The rendered 97.27225-second Glass Tides example matched
+the output of the previous packaged executable byte for byte.
+
+On the Windows production host, a short 140 BPM run sustained 32 Wobble notes
+on eight tracks. Editing rate and cutoff and reordering the tracks while
+playing kept the transport advancing. Across 402 processed buffers the maximum
+processing time was 2.557 ms. The reported WASAPI buffer capacity was 1,056
+frames at 48 kHz. Late packets, endpoint starvation, voice overflows and clipped
+samples each increased by zero in that run. An audition after Stop also produced
+nonzero output. See [Wobble controls and presets](audio-wobble.md).
 
 ## Reproduction
 

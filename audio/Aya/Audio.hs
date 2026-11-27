@@ -399,6 +399,7 @@ runAudioDeviceTest directory = catchAudio $ do
 impulsePlan :: AudioPlan
 impulsePlan = AudioPlan 400 12000 0.08 Nothing [silentTrack,impulseTrack] [AudioNote "impulse-note" "impulse" 0 1 261.6255653005986 1] [AudioSample "impulse-pcm" (PCM sampleRate 1 1 (Vector.singleton 1))]
   where
-    patch = AudioPatch 0.001 0.005 17000 0 0.5 1 0.03125 0.65
+    patch = defaultPatch {patchAttack=0.001,patchRelease=0.005,patchCutoff=17000,
+      patchResonance=0,patchDelaySend=1,patchDelayBeats=0.03125,patchDelayFeedback=0.65}
     silentTrack = AudioTrack "silent" Bass 0 0 True patch Nothing []
     impulseTrack = AudioTrack "impulse" Sample 1 0 False patch (Just "impulse-pcm") []

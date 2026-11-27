@@ -43,6 +43,15 @@ transition prevents an instantaneous jump to zero on these resets and panic.
 
 Automation is linear between points, holds the nearest endpoint outside the
 point range, is evaluated every 32 samples, and has a per-sample control slew.
+
+Wobble's rate is measured in cycles per quarter note. Plan serialization
+converts it to `rate * BPM / (60 * 48000)` cycles per frame. Notes and key
+auditions start with zero modulation phase. Reset/chase reconstructs that
+phase from note age and the current plan's rate. A live plan swap retains the
+phase and applies the new rate to its subsequent progression. The three
+moving harmonic bands go through the track cutoff. The fundamental sine
+passes through the amplitude envelope, gain, pan and delay alongside them.
+See [Wobble controls and presets](audio-wobble.md).
 Track gain, pan and filter coefficient use a 0.004 slew coefficient. Changed
 delay length slews by at most one frame per sample. PCM playback uses linear
 interpolation; its natural root is C4, 261.6255653005986 Hz. Stereo PCM remains

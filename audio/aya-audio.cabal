@@ -26,6 +26,7 @@ library
     Aya.Audio.Kernel
     Aya.Audio.Native
     Aya.Audio.Wave
+    Aya.Audio.Wobble
     Aya.Audio.Reference
     Aya.Audio.Layout
     Aya.Audio.Diagnostics

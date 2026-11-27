@@ -39,6 +39,9 @@ sampleStride = 32
 planHeaderBytes = 128
 hashCapacity = 65536
 
+flatPlanVersion :: Int32
+flatPlanVersion = 2
+
 data PreparedPlan = PreparedPlan
   { preparedSourceValue :: !AudioPlan
   , sortedNotes :: ![AudioNote]
@@ -110,11 +113,12 @@ preparePlan source = do
     within "Attack seconds" 0.001 10 (patchAttack patch)
     within "Release seconds" 0.005 20 (patchRelease patch)
     within "Cutoff Hz" 20 20000 (patchCutoff patch)
-    within "Resonance" 0 0.95 (patchResonance patch)
+    within "Resonance" 0 (if trackInstrument track == Wobble then 1 else 0.95) (patchResonance patch)
     within "Tone" 0 1 (patchTone patch)
     within "Delay send" 0 1 (patchDelaySend patch)
     within "Delay beats" 0.03125 16 (patchDelayBeats patch)
     within "Delay feedback" 0 0.92 (patchDelayFeedback patch)
+    within "Wobble cycles per quarter note" wobbleRateMin wobbleRateMax (patchWobbleRate patch)
     require (patchDelayBeats patch * 60 / planTempo source <= 4) "Tempo-synced delay exceeds four seconds; reduce delay beats"
     forM_ (trackSampleId track) $ \identity -> require (Set.member identity sampleIds) "Track refers to a missing sample asset"
     require (trackInstrument track /= Sample || maybe False (`Set.member` sampleIds) (trackSampleId track)) "A sample instrument needs a decoded WAV asset"
@@ -195,7 +199,7 @@ writePlan target prepared = do
       writeN offset value = pokeByteOff target offset (fromIntegral value :: Int32)
   fillBytes target 0 (layoutPCM prepared)
   pokeByteOff target 0 (0x41594131 :: Word32)
-  writeN 4 1
+  pokeByteOff target 4 flatPlanVersion
   writeN 8 (length tracks); writeN 12 (length notes)
   writeN 16 (length (flattenedAutomation prepared)); writeN 20 (length samples)
   writeI 24 (layoutBytes prepared); pokeByteOff target 32 (planLengthFrames source)
@@ -213,6 +217,8 @@ writePlan target prepared = do
     forM_ (zip [flatGain,flatPan,flatAttack,flatRelease,flatCutoff,flatResonance,flatTone,flatDelaySend,flatDelayFeedback] [trackGain track,trackPan track,patchAttack patch,patchRelease patch,patchCutoff patch,patchResonance patch,patchTone patch,patchDelaySend patch,patchDelayFeedback patch]) $ \(offset,value) -> pokeByteOff pointer offset value
     pokeByteOff pointer flatDelayFrames (max 1 (round (patchDelayBeats patch * 60 / planTempo source * fromIntegral sampleRate)) :: Int32)
     pokeByteOff pointer flatSampleIndex (fromIntegral (maybe (-1) (\identity -> Map.findWithDefault (-1) identity sampleIndexes) (trackSampleId track)) :: Int32)
+    let cyclesPerFrame = patchWobbleRate patch * planTempo source / (60 * fromIntegral sampleRate)
+    pokeByteOff pointer flatWobbleStep cyclesPerFrame
     forM_ (zip [flatAutomationRanges,flatAutomationRanges+8,flatAutomationRanges+16] ranges) $ \(offset,(start,count)) -> do
       pokeByteOff pointer offset (fromIntegral start :: Int32)
       pokeByteOff pointer (offset+4) (fromIntegral count :: Int32)
@@ -270,7 +276,7 @@ checkFlatPlan plan = do
   hashesOffset <- peekByteOff plan flatHashesOffset :: IO Int64
   intervalsOffset <- peekByteOff plan flatIntervalsOffset :: IO Int64
   pcmOffset <- peekByteOff plan flatPCMOffset :: IO Int64
-  pure (magic == 0x41594131 && version == 1 &&
+  pure (magic == 0x41594131 && version == flatPlanVersion &&
     tracks >= 0 && tracks <= fromIntegral maxTracks && notes >= 0 && notes <= fromIntegral maxNotes &&
     automation >= 0 && automation <= 65536 && samples >= 0 && samples <= 32 &&
     notesOffset == fromIntegral planHeaderBytes+fromIntegral tracks*fromIntegral trackStride &&

@@ -31,6 +31,18 @@ DSP engine is linked.
   Aya applies the polynomial correction to its saw/square oscillators. This
   reduces edge aliasing; it is not a claim that FM, noise or every transposition
   is perfectly bandlimited.
+- [Miller Puckette: phase-aligned formant generator](https://msp.ucsd.edu/~msp/techniques/v0.06/book-html/node88.html)
+  describes sweeping a formant continuously between adjacent harmonics driven
+  by a shared phase. Aya's Wobble uses that carrier principle with a finite
+  cosine window, three independently moving bands and a separate sine root.
+- [James A. Moorer: discrete summation formulas](https://aes.org/publications/elibrary/elibrary-page/?id=2590)
+  motivates explicitly bounding the number of partials. Wobble uses short
+  additive products with a known highest sideband and fades the bands before
+  Nyquist at high pitches.
+- [Surge XT: technical reference](https://surge-synth-team.org/surge-xt/manual/technical-reference/)
+  documents a window oscillator with independent pitch and formant controls.
+  Wobble makes the corresponding musical distinction by moving band centers
+  in Hz while keeping the root at the current note pitch.
 - [Microsoft: WAVEFORMATEXTENSIBLE](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)
   distinguishes container bits, valid bits, channel order and subtype GUID.
   Unsupported variants are rejected rather than guessed.

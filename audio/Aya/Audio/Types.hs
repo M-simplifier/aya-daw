@@ -1,6 +1,7 @@
 {-# LANGUAGE DerivingStrategies #-}
 module Aya.Audio.Types
   ( Frame, sampleRate, Instrument(..), Parameter(..), AudioPatch(..), defaultPatch
+  , defaultWobbleRate, wobbleRateMin, wobbleRateMax
   , AudioTrack(..), AudioNote(..), Automation(..), PCM(..), AudioSample(..)
   , AudioPlan(..), AudioError(..), TransportCommand(..), EngineStatus(..)
   , RenderReport(..), instrumentName, instrumentFromName
@@ -16,7 +17,8 @@ type Frame = Int64
 sampleRate :: Int
 sampleRate = 48000
 
-data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample
+-- Existing ordinals are part of the flat audio plan. Append new instruments.
+data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Parameter = Gain | Pan | Cutoff
@@ -31,10 +33,16 @@ data AudioPatch = AudioPatch
   , patchDelaySend :: !Double
   , patchDelayBeats :: !Double
   , patchDelayFeedback :: !Double
+  , patchWobbleRate :: !Double -- Cycles per quarter note.
   } deriving stock (Eq, Show)
 
 defaultPatch :: AudioPatch
-defaultPatch = AudioPatch 0.012 0.28 9000 0.12 0.5 0.12 0.75 0.32
+defaultPatch = AudioPatch 0.012 0.28 9000 0.12 0.5 0.12 0.75 0.32 defaultWobbleRate
+
+defaultWobbleRate, wobbleRateMin, wobbleRateMax :: Double
+defaultWobbleRate = 2
+wobbleRateMin = 0.5
+wobbleRateMax = 4
 
 data Automation = Automation
   { automationParameter :: !Parameter

@@ -33,6 +33,192 @@ function waveAsset() {
   return wave;
 }
 
+async function checkMotifs(schema, scratch) {
+  assert.deepEqual(schema.required.motif, ['unit', 'cells', 'pitches']);
+  assert.ok(schema.optional.pattern.includes('motif'));
+  assert.ok(schema.optional.patch.includes('wobbleRate'));
+  assert.equal(schema.patchDefaults.wobbleRate, 2);
+  assert.ok(schema.instruments.includes('wobble'));
+
+  const score = structuredClone(schema.example);
+  const opening = schema.motifExample;
+  const turned = {...opening, id: 'turned', motif: {...opening.motif, rotateCells: 2},
+    transforms: [{kind: 'invert', amount: 74}, {kind: 'transpose', amount: 2}]};
+  const seven = {id: 'seven', length: 3.5, motif: {
+    unit: 0.5, cells: [3, 2, 2], pitches: [36, null, 36], velocities: [0.91, 0, 0.55], swing: [2, 1]
+  }};
+  const held = {id: 'held', length: 1, motif: {unit: [1, 3], cells: [1, 1, 1], pitches: [62, null, 65]}};
+  const breath = {id: 'breath', length: 1, motif: {unit: [1, 8], cells: [7], pitches: [null]}};
+
+  score.id = 'turn-and-answer';
+  score.title = 'Turn and answer';
+  score.bars = 3;
+  score.tracks[0].patch = {delaySend: 0, release: 0.02};
+  score.tracks.push({id: 'pulse', name: 'Pulse', instrument: 'wobble', gain: 0.3, pan: 0,
+    patch: {wobbleRate: 3, delaySend: 0, release: 0.03}});
+  score.patterns = [opening, turned, seven, held, breath];
+  score.clips = [
+    {track: 'lead', pattern: opening.id, at: 0},
+    {track: 'lead', pattern: turned.id, at: 4, transpose: -1, gain: 0.8},
+    {track: 'pulse', pattern: seven.id, at: 0, length: 7.25},
+    {track: 'lead', pattern: held.id, at: 8},
+    {track: 'lead', pattern: breath.id, at: 9, length: 3}
+  ];
+
+  const input = 'turn-and-answer.score.json';
+  const output = 'turn-and-answer.aya';
+  const writeJSON = (name, value) => fs.writeFile(path.join(scratch, name), JSON.stringify(value), 'utf8');
+  const read = (name) => fs.readFile(path.join(scratch, name));
+  await writeJSON(input, score);
+  const summary = run(['build', input, output], scratch);
+  assert.deepEqual([summary.authoredNotes, summary.resolvedNotes, summary.beatsPerBar], [12, 15, 4]);
+  const saved = await read(output);
+  const envelope = JSON.parse(saved);
+  const {project} = envelope;
+  assert.equal(project.tracks[1].patch.wobbleRate, 3);
+  assert.equal(project.tracks[0].patch.wobbleRate, undefined);
+  assert.deepEqual(project.patterns[1].transforms, turned.transforms);
+
+  // Independent hand-written beat intervals and the same melodic/dynamic order on both cell grids.
+  const expected = [
+    [[0, 1.25, 74, 0.94], [5/3, 1, 77.25, 0.78], [3, 0.5, 72, 0.87], [11/3, 0.25, 69, 0.7]],
+    [[0, 0.5, 74, 0.94], [2/3, 0.25, 77.25, 0.78], [1, 1.25, 72, 0.87], [8/3, 1, 69, 0.7]],
+    [[0, 5/3, 36, 0.91], [8/3, 5/6, 36, 0.55]],
+    [[0, 1/3, 62, 0.8], [2/3, 1/3, 65, 0.8]],
+    []
+  ];
+  for (const [index, pattern] of project.patterns.entries()) {
+    assert.equal(pattern.generator, null);
+    assert.ok(!Object.hasOwn(pattern, 'motif'));
+    assert.equal(pattern.notes.length, expected[index].length);
+    for (const [noteIndex, note] of pattern.notes.entries()) {
+      const [start, duration, pitch, velocity] = expected[index][noteIndex];
+      assert.ok(Math.abs(note.start - start) < 2e-12, `${pattern.id} onset ${noteIndex}: ${note.start}`);
+      assert.ok(Math.abs(note.duration - duration) < 2e-12, `${pattern.id} duration ${noteIndex}: ${note.duration}`);
+      assert.deepEqual([note.pitch, note.velocity], [pitch, velocity]);
+    }
+  }
+  assert.deepEqual(project.patterns[2].notes.map(note => note.id), ['score.note.3.1', 'score.note.3.3']);
+  const pulseAnswer = project.patterns[2].notes[1];
+  assert.equal(pulseAnswer.start + pulseAnswer.duration, 3.5);
+  assert.deepEqual(run(['inspect', output], scratch), summary);
+  run(['build', input, output], scratch);
+  assert.deepEqual(await read(output), saved);
+  const signedTurn = structuredClone(score);
+  signedTurn.patterns[1].motif.rotateCells = -6;
+  await writeJSON('signed-turn.score.json', signedTurn);
+  run(['build', 'signed-turn.score.json', output], scratch);
+  assert.deepEqual(await read(output), saved);
+
+  const decimalBoundary = structuredClone(schema.example);
+  decimalBoundary.patterns[0] = {id: 'motif', length: 0.3333333333333333,
+    motif: {unit: 0.3333333333333333, cells: [1], pitches: [60]}};
+  // Write equal source decimals with more precision than JavaScript's Number.
+  const decimalSource = JSON.stringify(decimalBoundary).replaceAll('0.3333333333333333', '0.33333333333333333');
+  await fs.writeFile(path.join(scratch, 'decimal-boundary.score.json'), decimalSource, 'utf8');
+  const decimalBuilt = run(['build', 'decimal-boundary.score.json', 'decimal-boundary.aya'], scratch);
+  assert.deepEqual(run(['inspect', 'decimal-boundary.aya'], scratch), decimalBuilt);
+
+  const report = run(['render', output, 'turn-and-answer.wav'], scratch);
+  const wave = await read('turn-and-answer.wav');
+  assert.ok(report.peak > 0.001 && report.clippedSamples === 0);
+  const reference = structuredClone(envelope);
+  // Render the same beat math written by hand with in-range decimal intervals.
+  // Give gate-one intervals their common exact decimal boundary in project JSON.
+  const projectNotes = expected.map(notes => notes.map(note => [...note]));
+  projectNotes[2][1][1] = 0.8333333333333335;
+  projectNotes[3][1][1] = 0.3333333333333334;
+  for (const [index, pattern] of reference.project.patterns.entries()) {
+    pattern.notes = pattern.notes.map((note, n) => {
+      const [start, duration, pitch, velocity] = projectNotes[index][n];
+      return {id: note.id, start, duration, pitch, velocity};
+    });
+  }
+  await writeJSON('motif-reference.aya', reference);
+  run(['render', 'motif-reference.aya', 'motif-reference.wav'], scratch);
+  assert.deepEqual(await read('motif-reference.wav'), wave);
+
+  for (const [alter, errorCode, errorText] of [
+    [value => {value.patterns[0].notes = [];}, 'parse', /motif.*Choose one/],
+    [value => {value.patterns[0].generator = {};}, 'parse', /motif.*Choose one/],
+    [value => {value.patterns[0].motif.unit = [1, 0];}, 'parse', /unit\[1\]/],
+    [value => {value.patterns[0].motif.cells = [];}, 'parse', /cells.*at least one/],
+    [value => {value.patterns[0].motif.cells = [3, 3, 0, 1];}, 'parse', /cells\[2\]/],
+    [value => {value.patterns[0].motif.cells = [3, 3, 1, 2];}, 'parse', /cells.*past the pattern length/],
+    [value => {value.patterns[0].motif.pitches = [74];}, 'parse', /pitches.*per cell/],
+    [value => {value.patterns[0].motif.pitches[0] = 140;}, 'parse', /pitches\[0\]/],
+    [value => {value.patterns[0].motif.velocities = [1];}, 'parse', /velocities.*per cell/],
+    [value => {value.patterns[2].motif.velocities[1] = -0.1;}, 'parse', /velocities\[1\]/],
+    [value => {value.patterns[0].motif.gate = [4, 3];}, 'parse', /gate.*at most 1/],
+    [value => {value.patterns[0].motif.gate = 0.0000001;}, 'subsample-note', /1サンプル未満/],
+    [value => {value.patterns[0].motif.swing = [1, 0];}, 'parse', /swing\[1\]/],
+    [value => {value.patterns[0].motif.rotateCells = 0.5;}, 'parse', /rotateCells/],
+    [value => {value.patterns[0].motif.pulses = [2];}, 'parse', /motif\.pulses.*Unknown/],
+    [value => {value.tracks[1].patch.wobbleRate = 4.01;}, 'range', /4/]
+  ]) {
+    const invalid = structuredClone(score);
+    alter(invalid);
+    await writeJSON('bad-motif.score.json', invalid);
+    const errors = run(['build', 'bad-motif.score.json', output], scratch, 1);
+    assert.ok(errors.some(error => error.code === errorCode && errorText.test(error.message)), JSON.stringify(errors));
+    assert.deepEqual(await read(output), saved);
+  }
+  return {authored: summary.authoredNotes, resolved: summary.resolvedNotes, matchesHandwrittenWave: true};
+}
+
+async function checkContour(schema, scratch) {
+  assert.ok(schema.commands.includes('contour INPUT.json'));
+  const recovery = schema.contourExample.phrases[0];
+  const fractional = [
+    {suggested: 60.25, allowed: [60.5, 60.25]},
+    {suggested: 66.25, allowed: [65, 66.25]},
+    {suggested: 64, allowed: [64, 64.5]},
+    {suggested: 62, allowed: [62]}
+  ];
+  const tie = [{suggested: 60.5, allowed: [61, 60, 61]}];
+  const phrases = [recovery, fractional, tie];
+  const input = 'contour.json';
+  const write = (value) => fs.writeFile(path.join(scratch, input), JSON.stringify(value), 'utf8');
+  await write({phrases});
+  const result = run(['contour', input], scratch);
+  assert.deepEqual(result.phrases, [[60, 64, 68, 67], [60.25, 66.25, 64, 62], [60]]);
+
+  // Cost each complete tune independently of the solver's prefix pruning.
+  const tuneCost = (stresses, tune) => tune.reduce((sum, pitch, index) => {
+    const deviation = Math.abs(pitch - stresses[index].suggested);
+    if (index === 0) return 2 * deviation;
+    const interval = pitch - tune[index - 1];
+    const desired = stresses[index].suggested - stresses[index - 1].suggested;
+    const prior = index > 1 ? tune[index - 1] - tune[index - 2] : 0;
+    const failedRecovery = Math.abs(prior) >= 5 && interval !== 0 && (prior * interval > 0 || Math.abs(interval) > 3);
+    return sum + 3 * deviation + 2 * Math.abs(interval - desired) + Math.max(0, Math.abs(interval) - 7) ** 2
+      + (failedRecovery ? 11 : 0);
+  }, 0);
+  for (const [index, phrase] of phrases.entries()) {
+    const tunes = phrase.reduce((prefixes, stress) => prefixes.flatMap(prefix =>
+      stress.allowed.map(pitch => [...prefix, pitch])), [[]]);
+    const picked = result.phrases[index];
+    assert.ok(tunes.some(tune => tune.every((pitch, n) => pitch === picked[n])));
+    assert.equal(tuneCost(phrase, picked), Math.min(...tunes.map(tune => tuneCost(phrase, tune))));
+  }
+  assert.ok(tuneCost(recovery, result.phrases[0]) < tuneCost(recovery, recovery.map(stress => stress.suggested)));
+  const reordered = phrases.map(phrase => phrase.map(stress => ({...stress, allowed: [...stress.allowed].reverse()})));
+  await write({phrases: reordered});
+  assert.deepEqual(run(['contour', input], scratch), result);
+
+  for (const [stress, message] of [
+    [{suggested: 60, allowed: []}, /allowed.*at least one/],
+    [{suggested: 60, allowed: [128]}, /allowed\[0\]/],
+    [{suggested: null, allowed: [60]}, /suggested/]
+  ]) {
+    await write({phrases: [[stress]]});
+    const errors = run(['contour', input], scratch, 1);
+    assert.ok(errors.some(error => error.path === 'contour' && error.code === 'parse' && message.test(error.message)),
+      JSON.stringify(errors));
+  }
+  return result.phrases.length;
+}
+
 const parent = path.resolve('.work');
 await fs.mkdir(parent, {recursive: true});
 const scratch = await fs.mkdtemp(path.join(parent, '譜面 検査-'));
@@ -40,7 +226,7 @@ try {
   const schema = run(['schema'], scratch);
   assert.equal(schema.version, 1);
   assert.ok(schema.instruments.includes('sample'));
-  const score = schema.example;
+  const score = structuredClone(schema.example);
   score.title = '音型の検査';
   score.tracks[0].patch = {cutoff: 3600, release: 0.08, delaySend: 0};
   score.tracks[0].automation = [{parameter: 'pan', points: [[0, -0.35], [4.125, 0.4]]}];
@@ -120,7 +306,9 @@ try {
   assert.equal(run(['render', output, '出力'], scratch, 1)[0].code, 'io');
   assert.equal(run(['unknown'], scratch, 2)[0].code, 'usage');
   assert.deepEqual((await fs.readdir(path.join(scratch, '出力'))).sort(), ['全体.wav', '本編.aya']);
-  console.log(JSON.stringify({project: built.title, notes: built.resolvedNotes, wave, restrictedPath: true}));
+  const motif = await checkMotifs(schema, scratch);
+  const contours = await checkContour(schema, scratch);
+  console.log(JSON.stringify({project: built.title, notes: built.resolvedNotes, wave, motif, contours, restrictedPath: true}));
 } finally {
   await fs.rm(scratch, {recursive: true, force: true});
 }

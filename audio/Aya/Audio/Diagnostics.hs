@@ -130,6 +130,7 @@ kernelChecks = do
   assert "257 overlapping voices rejected before replacement" (isLeft (validateAudioPlan oversized))
   assert "NaN rejected" (isLeft (validateAudioPlan (fixturePlan {planMasterGain=0/0})))
   deterministicPartitionCheck
+  wobbleChecks
   waveChecks
   pure "live_move/shorten/delete/pitch/keyup/panic/seek/loop/capacity/partition=pass"
   where isLeft (Left _) = True
@@ -164,9 +165,9 @@ waveChecks = do
 
 deterministicPartitionCheck :: IO ()
 deterministicPartitionCheck = do
-  let instruments = [Bass,Pad,Bell,Lead,Pluck,Kick,Snare,Hat,Sample]
+  let instruments = [minBound .. maxBound]
       source = AudioPlan 120 8000 0.1 Nothing
-        [AudioTrack (Text.pack (show instrument)) instrument 0.2 (fromIntegral index/4-1) False
+        [AudioTrack (Text.pack (show instrument)) instrument 0.2 (2*fromIntegral index/fromIntegral (length instruments-1)-1) False
           (defaultPatch {patchAttack=0.001,patchRelease=0.08,patchDelayBeats=0.03125,patchDelaySend=0.3})
           (if instrument == Sample then Just "pcm" else Nothing)
           [Automation Gain [(0,0.2),(4000,0.4),(8000,0.1)],Automation Cutoff [(0,12000),(8000,500)]]
@@ -185,7 +186,7 @@ deterministicPartitionCheck = do
       processBlock runtime plan partitioned 4096
       after <- getAllocationCounter
       assert "active automation/sample/synth inner path has bounded block entry allocation" (before-after <= 512)
-      putStrLn ("nine_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
+      putStrLn ("all_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
     withRuntime $ \runtime -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
       let walk !offset sizes
@@ -199,7 +200,78 @@ deterministicPartitionCheck = do
       walk 0 []
     first <- peekArray (count*2) whole
     second <- peekArray (count*2) partitioned
-    assert "all nine instruments, PCM pitch, automation and delay are block-partition deterministic" (first == second && any (/=0) first && all (\value -> not (isNaN value || isInfinite value)) first)
+    assert "all instruments, PCM pitch, automation and delay are block-partition deterministic" (first == second && any (/=0) first && all (\value -> not (isNaN value || isInfinite value)) first)
+
+wobbleChecks :: IO ()
+wobbleChecks = do
+  assert "legacy audio instrument ordinals stay stable" (map fromEnum [Bass,Pad,Bell,Lead,Pluck,Kick,Snare,Hat,Sample] == [0..8])
+  forM_ [(120,0.5,48000),(120,1,24000),(120,2,12000),(120,3,8000),(120,4,6000),(90,2,16000)] $ \(tempo,rate,period) -> do
+    signal <- capture (source Wobble tempo rate 96 0 4400) (2*period+1000)
+    let closed = period-1000
+        first = Vector.slice closed 1000 signal
+        repeated = Vector.slice (closed+period) 1000 signal
+        open = closed+period `quot` 2
+    assert "wobble articulates across each tested rate/tempo period"
+      (midStrength signal open > 2*midStrength signal closed && maxError first repeated < 3e-6)
+  growl <- capture (source Wobble 120 1 96 0 4400) 40000
+  bass <- capture (source Bass 120 1 96 0 4400) 40000
+  mutedMids <- capture (source Wobble 120 1 96 0 20) 40000
+  delayed <- capture (source Wobble 120 1 96 1739 4400) 40000
+  let middle = 35000
+      root = harmonicAt growl middle 1
+      ratio signal = midStrength signal middle / harmonicAt signal middle 1
+  assert "wobble mid-to-root ratio differs from level-matched bass" (ratio growl > 2*ratio bass)
+  assert "cutoff removes the moving mids and retains the root"
+    (ratio mutedMids < 0.01 && abs (harmonicAt mutedMids middle 1-root) < 1e-5)
+  assert "wobble motion starts at the note onset independently of the song cursor"
+    (maxError (Vector.slice 22000 13000 growl) (Vector.slice (22000+1739) 13000 delayed) < 3e-6)
+  let swapAt = 11375
+      afterSwap = 6000
+  withPlan (source Wobble 120 1 96 0 4400) $ \original ->
+    withPlan (source Wobble 120 4 96 0 4400) $ \faster -> withRuntime $ \runtime ->
+      bracket (mallocArray (swapAt*2)) free $ \output -> do
+        installPlan runtime original
+        applyCommand runtime original 1 0 0 0 0 0
+        processBlock runtime original output swapAt
+        installPlan runtime faster
+        processBlock runtime faster output afterSwap
+        continued <- readLeft output afterSwap
+        let steady = Vector.slice swapAt afterSwap growl
+        assert "live rate change preserves the current motion phase and then changes its speed"
+          (maxError (Vector.take 1 continued) (Vector.take 1 steady) < 3e-7 && maxError continued steady > 0.02)
+  forM_ [3100,18000] $ \pitch -> do
+    high <- capture (source Wobble 400 4 pitch 0 20000) 11000
+    let level = (0.25-0.10*0.69)*0.7*0.2*sqrt 0.5
+        rootOnly = Vector.generate 1000 (\index -> level*sin (2*pi*fromIntegral (index+10000)*pitch/fromIntegral sampleRate))
+    assert "formants fade toward Nyquist without folded partials"
+      (maxError (Vector.slice 10000 1000 high) rootOnly < 2e-7)
+  putStrLn ("wobble_open_mid_to_root=" ++ show (ratio growl) ++ " bass_mid_to_root=" ++ show (ratio bass))
+  where
+    source instrument tempo rate pitch start cutoff = AudioPlan tempo 108000 0.2 Nothing
+      [AudioTrack "growl" instrument 1 0 False
+        (defaultPatch {patchAttack=0.005,patchRelease=0.06,patchDelaySend=0,patchTone=0.69,
+          patchResonance=0.76,patchCutoff=cutoff,patchWobbleRate=rate}) Nothing []]
+      [AudioNote "sustain" "growl" start (106000-start) pitch 0.7] []
+    capture sourcePlan count = withPlan sourcePlan $ \plan -> withRuntime $ \runtime ->
+      bracket (mallocArray (count*2)) free $ \output -> do
+        installPlan runtime plan
+        applyCommand runtime plan 1 0 0 0 0 0
+        processBlock runtime plan output count
+        readLeft output count
+    readLeft :: Ptr Float -> Int -> IO (Vector.Vector Double)
+    readLeft output count = Vector.generateM count (\index -> realToFrac <$> peekElemOff output (2*index))
+    maxError left right = Vector.maximum (Vector.zipWith (\a b -> abs (a-b)) left right)
+    midStrength signal start = sqrt (sum [harmonicAt signal start n ** 2 | n <- [4..47]])
+    harmonicAt :: Vector.Vector Double -> Int -> Int -> Double
+    harmonicAt signal start harmonic = sqrt (inPhase*inPhase+quadrature*quadrature) / 1000
+      where
+        window = Vector.slice start 2000 signal
+        (inPhase,quadrature) = Vector.ifoldl' project (0,0) window
+        project (!i,!q) index value =
+          let t = 2*pi*fromIntegral index/2000
+              weighted = value*(1-cos t)
+              angle = 4*fromIntegral harmonic*t -- The window contains four root cycles and two bass-sub cycles.
+          in (i+weighted*cos angle,q+weighted*sin angle)
 
 deviceReferenceProbe :: FilePath -> IO Text
 deviceReferenceProbe directory = runInBoundThread $ withPlan impulse $ \first -> withPlan reordered $ \second -> withRuntime $ \runtime ->
@@ -254,7 +326,8 @@ deviceReferenceProbe directory = runInBoundThread $ withPlan impulse $ \first ->
     count = 18000
     swapAt = 3000
     specification = ImpulseReference sampleRate 17000 0.001 0.005 225 0.65 0.08
-    patch = AudioPatch 0.001 0.005 17000 0 0.5 1 0.03125 0.65
+    patch = defaultPatch {patchAttack=0.001,patchRelease=0.005,patchCutoff=17000,
+      patchResonance=0,patchDelaySend=1,patchDelayBeats=0.03125,patchDelayFeedback=0.65}
     silent = AudioTrack "silent" Bass 0 0 True patch Nothing []
     sounding = AudioTrack "impulse" Sample 1 0 False patch (Just "pcm") []
     impulse = AudioPlan 400 12000 0.08 Nothing [silent,sounding] [AudioNote "impulse" "impulse" 0 1 261.6255653005986 1] [AudioSample "pcm" (PCM sampleRate 1 1 (Vector.singleton 1))]

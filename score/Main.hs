@@ -35,6 +35,7 @@ main = do
     ["build", input, output] -> run (build input output)
     ["inspect", input] -> run (inspect input)
     ["render", input, output] -> run (render input output)
+    ["contour", input] -> run (contour input)
     _ -> printFailure 2 (problem "command" "usage" "Run aya-score help for command syntax.")
   where
     run action = runExceptT action >>= either (printFailure 1) (printJSON stdout)
@@ -46,6 +47,7 @@ usage = unlines
   , "  aya-score build SCORE.json OUTPUT.aya     Build an editable Aya project"
   , "  aya-score inspect PROJECT.aya            Validate the project and count its notes"
   , "  aya-score render PROJECT.aya OUTPUT.wav   Render the complete mix using Aya audio"
+  , "  aya-score contour INPUT.json              Choose a melody from per-note pitch candidates"
   ]
 
 build :: FilePath -> FilePath -> CommandIO Value
@@ -63,6 +65,11 @@ inspect :: FilePath -> CommandIO Value
 inspect input = do
   (compilation, plan) <- loadProject input
   pure (projectSummary input compilation plan)
+
+contour :: FilePath -> CommandIO Value
+contour input = do
+  phrases <- readJSON "contour" mebibyte input
+  pure $ object ["phrases" .= solveContour phrases]
 
 render :: FilePath -> FilePath -> CommandIO Value
 render input output = do

@@ -67,6 +67,9 @@ main = do
     , test "WAV content is checked against metadata" $ do
         asset <- assetFromWave (Id "sample") "impulse.wav" waveFixture
         pure (isLeft (decodeAsset asset {assetFrames=999}))
+    , test "legacy patches use the default wobble rate and explicit rates survive JSON and compilation" wobblePatchRoundTrip
+    , test "wobble rates outside the range and nonfinite values are rejected" $ Right
+        (all (isLeft . compileProject . wobbleProject) [0.49,4.01,0/0,1/0])
     , test "malformed WAV is rejected" $ Right (isLeft (assetFromWave (Id "broken") "broken.wav" "RIFF1234bad"))
     , test "MIDI tempo map preserves real elapsed time" $ do
         (project,_) <- Midi.importMidi "tempo fixture" midiTempoFixture
@@ -90,7 +93,7 @@ main = do
     ]
   exportChecks <- renderRoundTrip
   unless (and checks && all isSuccess propertyResults && exportChecks) exitFailure
-  putStrLn "PASS: 23 musical/codec/interchange checks, 600 generated law cases, deterministic reopen render"
+  putStrLn "PASS: 25 musical/codec/interchange checks, 600 generated law cases, deterministic reopen render"
 
 test :: String -> Either [DomainError] Bool -> IO Bool
 test name result = do
@@ -166,6 +169,22 @@ midiTempoFixture = LBS.toStrict $ runPut $ do
   chunk [0,0xff,0x51,3,7,0xa1,0x20,0x83,0x60,0xff,0x51,3,0x0f,0x42,0x40,0x83,0x60,0xff,0x2f,0]
   chunk [0,0x90,69,100,0x87,0x40,0x80,69,0,0,0xff,0x2f,0]
   where chunk bytes = putByteString "MTrk" >> putWord32be (fromIntegral (length bytes)) >> mapM_ putWord8 bytes
+
+wobbleProject :: Double -> Project
+wobbleProject rate = (projectWith basePattern {patternNotes=[Note (Id "n") 0 2 39.25 0.8]})
+  { projectTracks = [(defaultTrack (Id "track-1") "growl" Wobble)
+    {trackPatch=defaultPatch {patchWobbleRate=rate}}] }
+
+wobblePatchRoundTrip :: Either [DomainError] Bool
+wobblePatchRoundTrip = do
+  let legacy = "{\"attack\":0.01,\"release\":0.35,\"cutoff\":7000,\"resonance\":0.12,\"tone\":0.5,\"delaySend\":0.15,\"delayBeats\":0.75,\"delayFeedback\":0.32}"
+      project = wobbleProject 3
+      reopened = either (const (Left (problem "patch" "decode" "Wobble project failed to decode"))) Right (eitherDecode (encode project))
+  decoded <- reopened
+  plan <- compileProject decoded >>= toAudioPlan
+  pure (eitherDecode legacy == Right defaultPatch && decoded == project &&
+    map Audio.trackInstrument (Audio.planTracks plan) == [Audio.Wobble] &&
+    map (Audio.patchWobbleRate . Audio.trackPatch) (Audio.planTracks plan) == [3])
 
 renderRoundTrip :: IO Bool
 renderRoundTrip = do
