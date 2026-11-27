@@ -35,6 +35,9 @@ jobs:
       - name: Build redistributable executable and run musical/audio selftests
         shell: pwsh
         run: ./scripts/build.ps1 -Release -Tests
+      - name: Build and render a score without a server or audio device
+        shell: pwsh
+        run: node scripts/score-smoke.mjs .work/release-bin/aya-score.exe
       - name: Check immutable editing, compile ordering, and DOM consumers
         shell: pwsh
         run: node --test tests/ui/*.test.mjs

@@ -1,4 +1,4 @@
-"""Collect original notices for the executable's actual Cabal dependency closure."""
+"""Collect original notices for the shipped executables' Cabal dependency closure."""
 import argparse
 import hashlib
 import json
@@ -25,11 +25,12 @@ cache = args.cache or pathlib.Path(json.loads(command('cabal','path','--output-f
 ghc_libdir = args.ghc_libdir or pathlib.Path(command('ghc','--print-libdir'))
 plan = json.loads(args.plan.read_text(encoding='utf8'))
 units = {unit['id']:unit for unit in plan['install-plan']}
-targets = [unit['id'] for unit in units.values() if unit['pkg-name']=='aya' and unit.get('component-name')=='exe:aya']
-if len(targets)!=1:
-    raise SystemExit('Expected exactly one aya executable in the selected plan')
+components = {'exe:aya', 'exe:aya-score'}
+targets = [unit for unit in units.values() if unit['pkg-name']=='aya' and unit.get('component-name') in components]
+if len(targets)!=len(components) or {unit['component-name'] for unit in targets}!=components:
+    raise SystemExit('Expected both Aya executables in the selected plan')
 closure = set()
-pending = targets[:]
+pending = [unit['id'] for unit in targets]
 while pending:
     unit_id = pending.pop()
     if unit_id in closure:

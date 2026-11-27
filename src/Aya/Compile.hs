@@ -230,9 +230,10 @@ generateNotes tuning patternValue generator = zipWith makeNote [0 :: Int ..] eve
     pitches = [degreePitch tuning (generatorRoot generator) (degree + octave * scaleSize)
       | octave <- [0 .. generatorOctaves generator - 1], degree <- degrees]
     cyclicPitch index = case drop (index `mod` max 1 (length pitches)) pitches of p:_ -> p; [] -> generatorRoot generator
+    rotation = generatorRotation generator `mod` steps
     events = case generatorKind generator of
       Euclid -> [(fromIntegral i * stepLength, stepLength * fromDecimal (generatorGate generator),generatorRoot generator)
-        | i <- [0 .. steps - 1], ((i - generatorRotation generator) * generatorPulses generator) `mod` steps < generatorPulses generator]
+        | i <- [0 .. steps - 1], ((i - rotation) * generatorPulses generator) `mod` steps < generatorPulses generator]
       Arpeggio -> [(fromIntegral i * stepLength,stepLength * fromDecimal (generatorGate generator),cyclicPitch i) | i <- [0 .. steps - 1]]
       Chords ->
         let cell = lengthBeats / fromIntegral (length degrees)

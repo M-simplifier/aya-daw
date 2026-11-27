@@ -42,6 +42,12 @@ Projects and samples stay local. The editor talks only to its loopback service;
 there is no audio upload or Web Audio synthesizer fallback. Native GHC code
 calculates the samples for playback and offline export.
 
+## Compose and export from a script
+
+`aya-score.exe` builds an editable `.aya` from a JSON score, inspects projects,
+and renders stereo WAV with Aya's native audio engine. Run `aya-score.exe schema`
+for the fields and a working example. See the [score CLI guide](docs/score-cli.md).
+
 ## Current scope
 
 Windows x64, WASAPI shared/event output, fixed 48 kHz stereo. WAV exports are
@@ -68,6 +74,7 @@ collects package notices. No frontend package installation or build is needed.
 ```powershell
 cabal update
 ./scripts/build.ps1 -Tests
+node scripts/score-smoke.mjs .work/bin/aya-score.exe
 node --test tests/ui/*.test.mjs
 node site/check.mjs
 ```

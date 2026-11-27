@@ -35,6 +35,13 @@ main = do
     , test "stretch changes duration and period together" $ (\c -> case resolvedPatterns (compiledResolved c) of p:_ -> resolvedPatternLength p == 8 && intervals c == [(2,1)]; [] -> False) <$> transformed [Transform Stretch 2]
     , test "probability zero and one have exact boundary meanings" $ do a <- transformed [Transform Probability 0]; b <- transformed [Transform Probability 1]; pure (null (intervals a) && intervals b == [(1,0.5)])
     , test "Euclidean rhythm has independently expected positions" $ (==[0,1.5,3]) . map noteStart . patternResult <$> generated (Generator Euclid 8 3 0 60 1 0.5 7 [0] 0.8)
+    , test "large Euclidean rotations reduce modulo the step count before arithmetic" $ do
+        let rotation = minBound :: Int
+            reduced = fromInteger (toInteger rotation `mod` 7)
+            generator = Generator Euclid 7 3 rotation 60 1 0.5 7 [0] 0.8
+        original <- generated generator
+        equivalent <- generated generator {generatorRotation = reduced}
+        pure (intervals original == intervals equivalent)
     , test "EDO degree wrap also works below zero" $ Right (abs (degreePitch (Tuning 19 440 60 [0,3,5,8,11,13,16]) 60 (-1) - (60 - 36/19)) < 1e-12)
     , test "arrangement repeats canonical intervals and clips the last repeat" $ (==[(4,1),(8,1),(12,0.5)]) . map (\n -> (resolvedStart n,resolvedDuration n)) . resolvedNotes . compiledResolved <$> compileProject arrangementFixture
     , test "materialization keeps the exact resolved musical result" $ do
@@ -83,7 +90,7 @@ main = do
     ]
   exportChecks <- renderRoundTrip
   unless (and checks && all isSuccess propertyResults && exportChecks) exitFailure
-  putStrLn "PASS: 22 musical/codec/interchange checks, 600 generated law cases, deterministic reopen render"
+  putStrLn "PASS: 23 musical/codec/interchange checks, 600 generated law cases, deterministic reopen render"
 
 test :: String -> Either [DomainError] Bool -> IO Bool
 test name result = do

@@ -8,14 +8,20 @@ $ayaTools = Get-AyaToolchain
 if (-not $SkipBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -Release -Tests }
 $ayaRuntime = & (Join-Path $PSScriptRoot 'prepare-release-runtime.ps1') -Root $ayaRoot
 $ayaBinarySource = if ($Binary) { [System.IO.Path]::GetFullPath($Binary) } else { Join-Path $ayaRoot '.work\release-bin\aya.exe' }
-$ayaGmpSource = Join-Path (Split-Path $ayaBinarySource -Parent) 'libgmp-10.dll'
+$ayaBinaryDirectory = Split-Path $ayaBinarySource -Parent
+$ayaBinaries = [ordered]@{'aya.exe'=$ayaBinarySource;'aya-score.exe'=(Join-Path $ayaBinaryDirectory 'aya-score.exe')}
+$ayaGmpSource = Join-Path $ayaBinaryDirectory 'libgmp-10.dll'
 if (-not (Test-Path -LiteralPath $ayaGmpSource)) { throw 'Use a -Release build; replaceable GMP DLL is missing beside the executable.' }
 if ((Get-FileHash -LiteralPath $ayaGmpSource -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $ayaRuntime.Dll -Algorithm SHA256).Hash) {
   throw 'Release GMP DLL differs from the pinned corresponding-source runtime.'
 }
-$ayaAuditText = & python (Join-Path $PSScriptRoot 'audit-pe.py') $ayaBinarySource --nm $ayaTools.Nm
-if ($LASTEXITCODE -ne 0) { throw 'The binary did not pass replaceable-GMP auditing.' }
-$ayaAudit = ($ayaAuditText -join "`n") | ConvertFrom-Json
+$ayaAudits = @{}
+foreach ($ayaName in $ayaBinaries.Keys) {
+  if (-not (Test-Path -LiteralPath $ayaBinaries[$ayaName] -PathType Leaf)) { throw "Release executable $ayaName is missing. Build both executables with -Release." }
+  $ayaAuditText = & python (Join-Path $PSScriptRoot 'audit-pe.py') $ayaBinaries[$ayaName] --nm $ayaTools.Nm
+  if ($LASTEXITCODE -ne 0) { throw "$ayaName did not pass replaceable-GMP auditing." }
+  $ayaAudits[$ayaName] = ($ayaAuditText -join "`n") | ConvertFrom-Json
+}
 $ayaStage = Join-Path $ayaRoot 'dist\Aya'
 if ((Test-Path -LiteralPath (Join-Path $ayaStage '.work')) -or (Test-Path -LiteralPath (Join-Path $ayaStage 'node_modules'))) {
   throw 'Distribution folder contains runtime state. Use a fresh dist/Aya directory.'
@@ -31,7 +37,7 @@ if (Test-Path -LiteralPath $ayaStage) {
 }
 New-Item -ItemType Directory -Path $ayaStage -Force | Out-Null
 foreach ($ayaFolder in @('web','examples','scripts','docs','licenses','third-party\sources')) { New-Item -ItemType Directory -Path (Join-Path $ayaStage $ayaFolder) -Force | Out-Null }
-Copy-Item -LiteralPath $ayaBinarySource -Destination (Join-Path $ayaStage 'aya.exe') -Force
+foreach ($ayaName in $ayaBinaries.Keys) { Copy-Item -LiteralPath $ayaBinaries[$ayaName] -Destination (Join-Path $ayaStage $ayaName) -Force }
 Copy-Item -LiteralPath $ayaGmpSource -Destination $ayaStage -Force
 foreach ($ayaName in @('Launch.cmd','Close.cmd','README.md','README.ja.md','LICENSE','THIRD-PARTY.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot $ayaName) -Destination $ayaStage -Force }
 foreach ($ayaFolder in @('web','examples')) { Get-ChildItem -LiteralPath (Join-Path $ayaRoot $ayaFolder) -File -Recurse | Where-Object { $ayaFolder -ne 'examples' -or $_.Extension -eq '.json' } | ForEach-Object {
@@ -43,12 +49,12 @@ foreach ($ayaFolder in @('web','examples')) { Get-ChildItem -LiteralPath (Join-P
 foreach ($ayaName in @('launch.ps1','stop.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $ayaName) -Destination (Join-Path $ayaStage 'scripts') -Force }
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'audio-*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'developer-guide.*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
-Copy-Item -LiteralPath (Join-Path $ayaRoot 'docs\INTERFACES.md') -Destination (Join-Path $ayaStage 'docs') -Force
+foreach ($ayaName in @('INTERFACES.md','score-cli.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\$ayaName") -Destination (Join-Path $ayaStage 'docs') -Force }
 foreach ($ayaName in @('runtime-lock.json','GMP-REPLACEMENT.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot ('third-party\'+$ayaName)) -Destination (Join-Path $ayaStage 'third-party') -Force }
 Copy-Item -LiteralPath $ayaRuntime.Source -Destination (Join-Path $ayaStage 'third-party\sources') -Force
 $ayaPending = [System.Collections.Generic.Queue[string]]::new()
 $ayaSeen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-$ayaPending.Enqueue((Join-Path $ayaStage 'aya.exe'))
+foreach ($ayaName in $ayaBinaries.Keys) { $ayaPending.Enqueue((Join-Path $ayaStage $ayaName)) }
 while ($ayaPending.Count -gt 0) {
   $ayaFile = $ayaPending.Dequeue()
   $ayaImports = & $ayaTools.Inspector --coff-imports $ayaFile
@@ -58,7 +64,7 @@ while ($ayaPending.Count -gt 0) {
       $ayaDll = $Matches[1]
       if (-not $ayaSeen.Add($ayaDll)) { continue }
       if ((Test-Path -LiteralPath (Join-Path $env:SystemRoot ('System32\' + $ayaDll))) -or $ayaDll -like 'api-ms-win-*' -or $ayaDll -like 'ext-ms-*') { continue }
-      $ayaSource = @((Join-Path (Split-Path $ayaBinarySource -Parent) $ayaDll),(Join-Path $ayaTools.MingwBin $ayaDll),(Join-Path $ayaTools.GhcRoot ('bin\' + $ayaDll))) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+      $ayaSource = @((Join-Path $ayaBinaryDirectory $ayaDll),(Join-Path $ayaTools.MingwBin $ayaDll),(Join-Path $ayaTools.GhcRoot ('bin\' + $ayaDll))) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
       if (-not $ayaSource) { throw ('Missing runtime DLL: ' + $ayaDll) }
       $ayaTarget = Join-Path $ayaStage $ayaDll
       Copy-Item -LiteralPath $ayaSource -Destination $ayaTarget -Force
@@ -69,14 +75,18 @@ while ($ayaPending.Count -gt 0) {
 & python (Join-Path $PSScriptRoot 'package-licenses.py') (Join-Path $ayaStage 'licenses') --plan (Join-Path $ayaRoot '.work\release-build\cache\plan.json') --cache $ayaTools.Cache --ghc-libdir $ayaTools.GhcLibDir
 if ($LASTEXITCODE -ne 0) { throw 'Could not collect dependency notices.' }
 $ayaCommit = 'source-archive'
+$ayaSourceModified = $null
 if (Get-Command git -ErrorAction SilentlyContinue) {
   $ayaGitRoot = & git rev-parse --show-toplevel 2>$null
   if ($LASTEXITCODE -eq 0 -and [System.IO.Path]::GetFullPath(([string]$ayaGitRoot).Trim()) -eq $ayaRoot) {
     $ayaCommit = & git rev-parse HEAD 2>$null
     if ($LASTEXITCODE -ne 0) { $ayaCommit = 'uncommitted' }
+    $ayaChanges = & git --no-optional-locks status --porcelain 2>$null
+    if ($LASTEXITCODE -eq 0) { $ayaSourceModified = [bool]$ayaChanges }
   }
 }
-$ayaBuildInfo = [ordered]@{version='0.1.0';packageVersion='0.1.0.0';source='https://github.com/M-simplifier/aya-daw';commit=([string]$ayaCommit).Trim();compiler=(& $ayaTools.Ghc --numeric-version).Trim();binaryAudit=$ayaAudit;gmp=$ayaRuntime.Lock.gmp}
+$ayaAudit = $ayaAudits['aya.exe']
+$ayaBuildInfo = [ordered]@{version='0.1.0';packageVersion='0.1.0.0';source='https://github.com/M-simplifier/aya-daw';commit=([string]$ayaCommit).Trim();sourceModified=$ayaSourceModified;compiler=(& $ayaTools.Ghc --numeric-version).Trim();binaryAudit=$ayaAudit;scoreBinaryAudit=$ayaAudits['aya-score.exe'];gmp=$ayaRuntime.Lock.gmp}
 [System.IO.File]::WriteAllText((Join-Path $ayaStage 'BUILD-INFO.json'),($ayaBuildInfo | ConvertTo-Json -Depth 8),[System.Text.UTF8Encoding]::new($false))
 $ayaZip = Join-Path $ayaRoot 'dist\Aya-Windows-x64.zip'
 Compress-Archive -LiteralPath $ayaStage -DestinationPath $ayaZip -Force

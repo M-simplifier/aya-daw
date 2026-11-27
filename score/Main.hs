@@ -1,0 +1,188 @@
+{-# LANGUAGE OverloadedStrings #-}
+module Main (main) where
+
+import qualified Aya.Audio as Audio
+import Aya.Compile (Compilation, compileProject, compiledProject, compiledResolved, resolvedNotes)
+import Aya.EnginePlan (assetFromWave, toAudioPlan)
+import Aya.Project
+import Control.Monad (when)
+import Control.Monad.IO.Class (liftIO)
+import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
+import Data.Aeson (FromJSON, Value, eitherDecodeStrict', encode, object, (.=))
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as LBS
+import Data.Text (Text)
+import qualified Data.Text as Text
+import Score
+import System.Directory (canonicalizePath, createDirectoryIfMissing, renameFile)
+import System.Environment (getArgs)
+import System.Exit (ExitCode(..), exitWith)
+import System.FilePath ((</>), equalFilePath, takeDirectory)
+import System.IO (Handle, IOMode(ReadMode), hFileSize, stderr, stdout, withBinaryFile)
+import System.IO.Error (tryIOError)
+import System.IO.Temp (withTempDirectory)
+
+type CommandIO = ExceptT [DomainError] IO
+
+main :: IO ()
+main = do
+  arguments <- getArgs
+  case arguments of
+    [] -> putStr usage
+    ["help"] -> putStr usage
+    ["--help"] -> putStr usage
+    ["schema"] -> printJSON stdout scoreSchema
+    ["build", input, output] -> run (build input output)
+    ["inspect", input] -> run (inspect input)
+    ["render", input, output] -> run (render input output)
+    _ -> printFailure 2 (problem "command" "usage" "Run aya-score help for command syntax.")
+  where
+    run action = runExceptT action >>= either (printFailure 1) (printJSON stdout)
+
+usage :: String
+usage = unlines
+  [ "Aya score tools"
+  , "  aya-score schema                         Show score v1 fields and an example as JSON"
+  , "  aya-score build SCORE.json OUTPUT.aya     Build an editable Aya project"
+  , "  aya-score inspect PROJECT.aya            Validate the project and count its notes"
+  , "  aya-score render PROJECT.aya OUTPUT.wav   Render the complete mix using Aya audio"
+  ]
+
+build :: FilePath -> FilePath -> CommandIO Value
+build input output = do
+  Score shell assetSources <- readJSON "score" (16 * mebibyte) input
+  let assetPaths = [(source, takeDirectory input </> sourceFile source) | source <- assetSources]
+  ensureDistinct output (input : map snd assetPaths)
+  assets <- loadAssets 180000000 [] assetPaths
+  (compilation, plan) <- compileAndPlan shell {projectAssets = assets}
+  withOutput output $ \staged ->
+    fileIO "output" (LBS.writeFile staged (encode (ProjectFile (compiledProject compilation))))
+  pure (projectSummary output compilation plan)
+
+inspect :: FilePath -> CommandIO Value
+inspect input = do
+  (compilation, plan) <- loadProject input
+  pure (projectSummary input compilation plan)
+
+render :: FilePath -> FilePath -> CommandIO Value
+render input output = do
+  ensureDistinct output [input]
+  (_, plan) <- loadProject input
+  report <- withOutput output $ \staged -> do
+    result <- liftIO (Audio.renderWav staged plan Nothing)
+    case result of
+      Left (Audio.AudioError message) -> throwE (problem "output" "render" message)
+      Right value -> pure value
+  pure $ object
+    [ "file" .= output, "sampleRate" .= Audio.sampleRate, "channels" .= (2 :: Int), "bitsPerSample" .= (24 :: Int)
+    , "frames" .= Audio.renderFrames report, "duration" .= Audio.renderDuration report
+    , "peak" .= Audio.renderPeak report, "clippedSamples" .= Audio.renderClippedSamples report
+    ]
+
+loadProject :: FilePath -> CommandIO (Compilation, Audio.AudioPlan)
+loadProject input = do
+  ProjectFile project <- readJSON "project" (192 * mebibyte) input
+  compileAndPlan project
+
+compileAndPlan :: Project -> CommandIO (Compilation, Audio.AudioPlan)
+compileAndPlan project = liftValidation $ do
+  compilation <- compileProject project
+  plan <- toAudioPlan compilation
+  pure (compilation, plan)
+
+projectSummary :: FilePath -> Compilation -> Audio.AudioPlan -> Value
+projectSummary path compilation plan = object
+  [ "file" .= path, "id" .= projectId project, "title" .= projectName project
+  , "tempo" .= projectTempo project, "beatsPerBar" .= meter
+  , "bars" .= (lengthBeats / fromIntegral meter), "lengthBeats" .= lengthBeats
+  , "duration" .= (fromIntegral (Audio.planLengthFrames plan) / fromIntegral Audio.sampleRate :: Double)
+  , "tracks" .= length tracks, "patterns" .= length patterns
+  , "clips" .= length (projectClips project), "assets" .= length (projectAssets project)
+  , "authoredNotes" .= sum (map (length . patternNotes) patterns)
+  , "resolvedNotes" .= length (resolvedNotes (compiledResolved compilation))
+  , "trackDetails" .= map trackDetails tracks
+  ]
+  where
+    project = compiledProject compilation
+    meter = projectBeatsPerBar project
+    lengthBeats = beats (projectLengthBeats project)
+    tracks = projectTracks project
+    patterns = projectPatterns project
+    trackDetails track = object
+      [ "id" .= trackId track, "name" .= trackName track, "instrument" .= trackInstrument track
+      , "gain" .= trackGain track, "pan" .= trackPan track, "asset" .= trackAssetId track
+      ]
+
+loadAssets :: Int -> [Asset] -> [(AssetSource, FilePath)] -> CommandIO [Asset]
+loadAssets _ loaded [] = pure (reverse loaded)
+loadAssets remaining loaded ((source, path):rest) = do
+  let field = "assets." <> unId (sourceId source) <> ".file"
+  bytes <- readBounded field (3 * (remaining `div` 4)) path
+  asset <- liftValidation $ case assetFromWave (sourceId source) (sourceName source) bytes of
+    Left errors -> Left [err {errorPath = field} | err <- errors]
+    Right value -> Right value
+  let encodedSize = 4 * ((BS.length bytes + 2) `div` 3)
+  loadAssets (remaining - encodedSize) (asset : loaded) rest
+
+readJSON :: FromJSON a => Text -> Int -> FilePath -> CommandIO a
+readJSON field limit path = do
+  bytes <- readBounded field limit path
+  let json = maybe bytes id (BS.stripPrefix "\239\187\191" bytes)
+  case eitherDecodeStrict' json of
+    Left message -> throwE (problem field "parse" (Text.pack message))
+    Right value -> pure value
+
+readBounded :: Text -> Int -> FilePath -> CommandIO BS.ByteString
+readBounded field limit path = do
+  result <- fileIO field $ withBinaryFile path ReadMode $ \handle -> do
+    size <- hFileSize handle
+    if size > fromIntegral limit then pure (Left oversized) else do
+      bytes <- BS.hGet handle (fromInteger size + 1)
+      pure $ if fromIntegral (BS.length bytes) == size then Right bytes else Left changed
+  liftValidation result
+  where
+    oversized = problem field "file-capacity" ("File exceeds the available " <> Text.pack (show limit) <> " byte limit")
+    changed = problem field "file-changed" "File size changed during the read. Retry after saving it."
+
+ensureDistinct :: FilePath -> [FilePath] -> CommandIO ()
+ensureDistinct output inputs = do
+  destination <- fileIO "output" (canonicalizePath output)
+  resolvedInputs <- traverse (fileIO "input" . canonicalizePath) inputs
+  when (any (equalFilePath destination) resolvedInputs) $
+    throwE (problem "output" "same-file" "Choose an output path distinct from the input files.")
+
+withOutput :: FilePath -> (FilePath -> CommandIO a) -> CommandIO a
+withOutput output write = do
+  let parent = takeDirectory output
+  fileIO "output" (createDirectoryIfMissing True parent)
+  result <- fileIO "output" $ withTempDirectory parent ".aya-score-" $ \temp ->
+    runExceptT $ do
+      let staged = temp </> "output"
+      value <- write staged
+      fileIO "output" (renameFile staged output)
+      pure value
+  liftValidation result
+
+fileIO :: Text -> IO a -> CommandIO a
+fileIO field action = ExceptT $ do
+  result <- tryIOError action
+  pure $ case result of
+    Left failure -> Left (problem field "io" (Text.pack (show failure)))
+    Right value -> Right value
+
+liftValidation :: Either [DomainError] a -> CommandIO a
+liftValidation = either throwE pure
+
+mebibyte :: Int
+mebibyte = 1024 * 1024
+
+printJSON :: Handle -> Value -> IO ()
+printJSON handle value = LBS.hPut handle (encode value <> "\n")
+
+printFailure :: Int -> [DomainError] -> IO a
+printFailure code errors = do
+  let limit = 16
+      limited = take limit errors
+      bound err = err {errorPath = Text.take 240 (errorPath err), errorMessage = Text.take 600 (errorMessage err)}
+  printJSON stderr $ object ["errors" .= map bound limited, "truncated" .= not (null (drop limit errors))]
+  exitWith (ExitFailure code)
