@@ -15,6 +15,9 @@ then export a stereo mix or individual track stems.
 
 ## Start making music
 
+The latest Windows ZIP is v0.1.0. To try `aya-score` and the tempo-synced
+growl, [build the current source](#build-and-contribute).
+
 1. Extract the Windows ZIP into a writable folder and double-click **Launch.cmd**.
    Aya opens its browser editor and a separate native audio worker. No Haskell
    installation, account or terminal is needed for the download.
