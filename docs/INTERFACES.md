@@ -77,10 +77,18 @@ affect all referring clips; making a source independent allocates new IDs.
 
 Resolved = {patterns:[{id,length,notes:[Note]}], notes:[{id,trackId,clipId,start,duration,pitch,frequency,velocity}], lengthBeats:number}.
 Track instrument IDs are `bass`, `pad`, `bell`, `lead`, `pluck`, `kick`, `snare`,
-`hat`, `sample` and `wobble`. The optional `patch.wobbleRate` is a finite number
+`hat`, `sample`, `wobble` and `synth`. The optional `patch.wobbleRate` is a finite number
 from 0.5 to 4 cycles per quarter note. The default is 2. Wobble uses `tone`
 for the metallic bite, `resonance` for formant emphasis and `cutoff` for
 the upper layers. The instrument starts its cycle at each note onset.
+
+Synth adds an optional nested `patch.synth` with two pitched carriers, a sine
+modulator, fold and drive, formants and a separate sine sub. It uses the same
+beat rate field. The synth-specific automation parameters are `pmIndex`,
+`fold`, `drive` and `vowel`; `wobbleRate` automation applies to both Synth
+and Wobble. A track preserves its lanes when its instrument changes and plays
+the lanes supported by the current instrument. Older project files load with
+the default synth patch. [Synth controls and an editable example](audio-synth.md).
 
 `Aya.EnginePlan` translates admitted music to `Aya.Audio` using integer frame
 boundaries rounded once at 48 kHz. Simultaneous resolved notes are ordered by

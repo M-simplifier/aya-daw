@@ -15,8 +15,8 @@ then export a stereo mix or individual track stems.
 
 ## Start making music
 
-The latest Windows ZIP is v0.1.0. To try `aya-score` and the tempo-synced
-growl, [build the current source](#build-and-contribute).
+The latest Windows ZIP is v0.1.0. For `aya-score`, the tempo-synced growl
+and the programmable synth, [build the current source](#build-and-contribute).
 
 1. Extract the Windows ZIP into a writable folder and double-click **Launch.cmd**.
    Aya opens its browser editor and a separate native audio worker. No Haskell
@@ -36,8 +36,10 @@ growl, [build the current source](#build-and-contribute).
    worker; closing only the browser tab leaves the app available to reopen.
 
 Built-in sounds include bass, pad, bell, lead, pluck, kick, snare, hat, a
-WAV sample instrument and a tempo-synced growl. Set the growl's rate and shape
-in the Sound inspector or use the [Wobble preset recipes](docs/audio-wobble.md).
+WAV sample instrument, a tempo-synced growl and a programmable synth. The
+Sound inspector includes the synth's oscillators, phase modulation, wavefold,
+drive, formants and independent sub. [Synth controls and editable
+example](docs/audio-synth.md) · [Wobble preset recipes](docs/audio-wobble.md).
 Pitch remains continuous; EDO scales are not rounded to
 12-tone MIDI notes. PC keyboard performance can be recorded as notes. Undo,
 redo, local recovery, clip looping, mute/solo, delay and gain/pan/cutoff

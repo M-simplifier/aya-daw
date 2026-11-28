@@ -14,6 +14,7 @@ let pitchLow = 48, pitchHigh = 83, keyboard = false, recording = false, keyOctav
 let status = {playing:false,beat:0,engine:{available:false}}, statusTime = performance.now();
 let queue, toastTimer, recoveryTimer, pollTimer, drag = null, autoParameter = 'gain', autoSelected = -1;
 let instruments = INSTRUMENTS.map(([id,name]) => ({id,name})), version = '', midiSupported = false;
+let synthDefaults, synthRanges = {};
 const pressedKeys = new Map(); let inputSequence = 0;
 const activeClip = () => project.clips.find(c => c.id === clipId);
 const activeTrack = () => project.tracks.find(t => t.id === trackId);
@@ -212,22 +213,78 @@ function renderGenerator(g,pattern) {
 function renderSoundInspector(track) {
   if(!track) return '<p class="inspector-note">トラックを追加して音色を選びます。</p><button class="wide-button" data-action="add-track">＋ トラック</button>';
   const patch=track.patch,asset=project.assets.find(a=>a.id===track.assetId);
-  const wobble=track.instrument==='wobble';
-  const growlControls=wobble?`${rangeField('うねりの速さ（回／拍）','patch','wobbleRate',patch.wobbleRate??DEFAULT_WOBBLE_RATE,.5,4,.01)}<p class="inspector-note">2なら八分音符ごとに一巡します。音符の頭でうねりが始まります。</p>`:'';
+  const wobble=track.instrument==='wobble', synth=track.instrument==='synth';
+  const motionControl=wobble||synth
+    ? rangeField('うねりの速さ（回／拍）','patch','wobbleRate',patch.wobbleRate??DEFAULT_WOBBLE_RATE,.5,4,.01)
+    : '';
+  const toneControl=synth ? '' : rangeField(wobble?'金属的な歯切れ':'明るさ','patch','tone',patch.tone,0,1);
   return `<section><h3 class="inspector-heading">トラック <small>TRACK</small></h3><div class="track-detail-heading"><input type="color" data-scope="track" data-field="color" value="${esc(track.color)}" aria-label="トラックの色"><input type="text" data-scope="track" data-field="name" value="${esc(track.name)}" aria-label="トラック名"></div>${field('楽器',`<select data-scope="track" data-field="instrument">${instruments.map(i=>option(i.id,i.name,track.instrument)).join('')}</select>`)}${track.instrument==='sample'?`<button class="wide-button" data-action="import-wav">WAV素材を読み込む</button>${asset?`<p class="asset-info">${esc(asset.name)}<br>${asset.sampleRate??48000} Hz · ${asset.channels??'?'}ch${asset.frames?` · ${fmt(asset.frames/(asset.sampleRate??48000))}秒`:''}</p>`:'<p class="inspector-note emphasis">WAV素材を読み込むと演奏できます。</p>'}`:''}${rangeField('音量','track','gain',track.gain,0,2)}${rangeField('定位　左 ← → 右','track','pan',track.pan,-1,1)}<div class="track-actions"><div><button data-action="track-up">↑ 上へ</button><button data-action="track-down">↓ 下へ</button></div><button class="text-danger" data-action="delete-track">削除</button></div></section>
-    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField('余韻（秒）','patch','release',patch.release,.005,20,.005)}${rangeField(wobble?'金属的な歯切れ':'明るさ','patch','tone',patch.tone,0,1)}${growlControls}</section>
+    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField('余韻（秒）','patch','release',patch.release,.005,20,.005)}${toneControl}${motionControl}</section>${synth?renderSynthInspector(track):''}
     <section><h3 class="inspector-heading">フィルター <small>FILTER</small></h3>${rangeField('開き（Hz）','patch','cutoff',patch.cutoff,20,20000,10)}${rangeField(wobble?'母音の共鳴':'共鳴','patch','resonance',patch.resonance,0,1)}</section>
     <section><h3 class="inspector-heading">繰り返す余韻 <small>DELAY</small></h3>${rangeField('送る量','patch','delaySend',patch.delaySend,0,1)}${field('間隔（拍）',`<select data-scope="patch" data-field="delayBeats">${[[.03125,'1/32拍'],[.0625,'1/16拍'],[.125,'1/8拍'],[.25,'1/4拍'],[.3333333333,'1/3拍'],[.5,'1/2拍'],[.75,'3/4拍'],[1,'1拍'],[1.5,'1.5拍'],[2,'2拍'],[4,'4拍'],[8,'8拍']].filter(([v])=>v*60/project.tempo<=4).map(([v,label])=>option(v,label,patch.delayBeats)).join('')}</select>`)}${rangeField('繰り返しの量','patch','delayFeedback',patch.delayFeedback,0,.92)}</section>`;
 }
 
-function automationRange(parameter) { return parameter==='pan'?[-1,1]:parameter==='cutoff'?[20,20000]:[0,2]; }
+function synthSettings(track) {
+  const stored=track.patch.synth;
+  return {...synthDefaults, ...stored,
+    oscA:{...synthDefaults.oscA,...stored?.oscA},
+    oscB:{...synthDefaults.oscB,...stored?.oscB}};
+}
+
+function renderSynthInspector(track) {
+  if (!synthDefaults) return '';
+  const settings=synthSettings(track);
+  const shapes=[['sine','正弦波'],['triangle','三角波'],['saw','のこぎり波'],['pulse','矩形波']];
+  const slider=(label,key)=>{
+    const [osc,field]=key.split('.');
+    const value=field ? settings[osc][field] : settings[key];
+    return rangeField(label,'synth',key,value,...synthRanges[key]);
+  };
+  const oscillator=(name,key)=>`<div class="field-row">
+    ${field(`波形 ${name}`,`<select data-scope="synth" data-field="${key}.shape">${shapes.map(([id,label])=>option(id,label,settings[key].shape)).join('')}</select>`)}
+    ${field(`周波数比 ${name}`,input('synth',`${key}.ratio`,settings[key].ratio,{min:.25,max:16,step:.001}))}
+  </div>${slider(`音量 ${name}`,`${key}.level`)}`;
+  return `<section><h3 class="inspector-heading">発振器</h3>${oscillator('A','oscA')}${oscillator('B','oscB')}
+    ${field('変調器の周波数比',input('synth','modRatio',settings.modRatio,{min:.25,max:16,step:.001}))}
+    ${slider('位相変調の量（rad）','pmIndex')}${slider('うねりによる変調の増分（rad）','pmDepth')}
+    ${slider('発振器Bへの相対変調量','oscBPm')}${slider('掛け合わせる量（リング変調）','ringMix')}</section>
+    <section><h3 class="inspector-heading">歪みと母音</h3>
+    ${slider('波形を折り返す量','fold')}${slider('飽和の強さ','drive')}${slider('歪みの非対称さ','bias')}
+    ${slider('母音の響きの強さ','formant')}${slider('母音の位置','vowel')}
+    ${slider('うねりによる母音の変化','vowelDepth')}${slider('一周期のうち開く時間の割合','motionSkew')}</section>
+    <section><h3 class="inspector-heading">サブ</h3>
+    ${slider('サブの音量','subLevel')}${slider('サブの周波数比','subRatio')}</section>`;
+}
+
+const automationControls = {
+  gain:['音量',0,2], pan:['定位',-1,1], cutoff:['フィルターの開き',20,20000],
+  wobbleRate:['うねりの速さ（回／拍）',.5,4], pmIndex:['位相変調の量（rad）'],
+  fold:['波形を折り返す量'], drive:['飽和の強さ'], vowel:['母音の位置'],
+};
+function availableAutomation(track) {
+  const count=track.instrument==='synth'?8:track.instrument==='wobble'?4:3;
+  return Object.keys(automationControls).slice(0,count);
+}
+function automationRange(parameter) {
+  return synthRanges[parameter]??automationControls[parameter].slice(1);
+}
+function automationDefault(track, parameter) {
+  switch(parameter) {
+    case 'gain': case 'pan': return track[parameter];
+    case 'cutoff': return track.patch.cutoff;
+    case 'wobbleRate': return track.patch.wobbleRate??DEFAULT_WOBBLE_RATE;
+    default: return synthSettings(track)[parameter];
+  }
+}
 function autoY(value) { const [min,max]=automationRange(autoParameter); const normalized=autoParameter==='cutoff'?Math.log(value/min)/Math.log(max/min):(value-min)/(max-min); return 124-clamp(normalized,0,1)*106; }
 function autoValue(y) { const [min,max]=automationRange(autoParameter),value=clamp((124-y)/106,0,1); return autoParameter==='cutoff'?Math.round(min*(max/min)**value):Math.round((min+value*(max-min))*100)/100; }
 function activeAutoPoints() { return activeTrack()?.automation.find(a=>a.parameter===autoParameter)?.points??[]; }
 function renderAutomationInspector(track) {
   if(!track)return '<p class="inspector-note">トラックを選択してください。</p>';
+  const parameters=availableAutomation(track);
+  if(!parameters.includes(autoParameter)){autoParameter='gain';autoSelected=-1;}
   const points=activeAutoPoints(),[min,max]=automationRange(autoParameter);
-  return `<section><h3 class="inspector-heading">${esc(track.name)}の動き <small>AUTOMATION</small></h3><p class="inspector-note">曲の進行に合わせて、音量や音色を変えます。線上をダブルクリックして点を追加し、ドラッグで動かせます。</p>${field('変えるもの',`<select id="auto-parameter">${option('gain','音量',autoParameter)}${option('pan','定位',autoParameter)}${option('cutoff','フィルターの開き',autoParameter)}</select>`)}<svg id="auto-chart" class="auto-chart" viewBox="0 0 240 145" role="img" aria-label="オートメーション編集、横軸は曲の時間、縦軸は値"><line x1="16" y1="18" x2="229" y2="18" stroke="#3e4f34"/><line x1="16" y1="71" x2="229" y2="71" stroke="#33462a"/><line x1="16" y1="124" x2="229" y2="124" stroke="#3e4f34"/><text x="17" y="11">${max}</text><text x="17" y="140">1</text><text x="211" y="140">${fmt(project.lengthBeats/project.beatsPerBar)}小節</text>${points.length?`<polyline points="${points.map(p=>`${16+p.beat/project.lengthBeats*213},${autoY(p.value)}`).join(' ')}" fill="none" stroke="#a8b883" stroke-width="1.5"/>`:''}${points.map((p,i)=>`<circle data-auto-point="${i}" class="${i===autoSelected?'selected':''}" cx="${16+p.beat/project.lengthBeats*213}" cy="${autoY(p.value)}" r="4"/>`).join('')}</svg><div class="field-row"><span class="inspector-note">開始からの拍</span><span class="inspector-note">値</span></div><div class="auto-points">${points.map((p,i)=>`<div class="auto-point ${i===autoSelected?'selected':''}"><input data-auto-beat="${i}" type="number" min="0" max="${project.lengthBeats}" step=".25" value="${fmt(p.beat)}" aria-label="点${i+1}の拍"><input data-auto-value="${i}" type="number" min="${min}" max="${max}" step="${autoParameter==='cutoff'?10:.01}" value="${fmt(p.value)}" aria-label="点${i+1}の値"><button data-action="remove-auto-point" data-index="${i}" aria-label="点を削除">×</button></div>`).join('')}</div><button class="wide-button" data-action="add-auto-point">＋ 点を追加</button>${points.length?'<button class="wide-button text-danger" data-action="clear-automation">この動きを消す</button>':''}</section>`;
+  return `<section><h3 class="inspector-heading">${esc(track.name)}の動き <small>AUTOMATION</small></h3><p class="inspector-note">曲の進行に合わせて、音量や音色を変えます。線上をダブルクリックして点を追加し、ドラッグで動かせます。</p>${field('変えるもの',`<select id="auto-parameter">${parameters.map(parameter=>option(parameter,automationControls[parameter][0],autoParameter)).join('')}</select>`)}<svg id="auto-chart" class="auto-chart" viewBox="0 0 240 145" role="img" aria-label="オートメーション編集、横軸は曲の時間、縦軸は値"><line x1="16" y1="18" x2="229" y2="18" stroke="#3e4f34"/><line x1="16" y1="71" x2="229" y2="71" stroke="#33462a"/><line x1="16" y1="124" x2="229" y2="124" stroke="#3e4f34"/><text x="17" y="11">${max}</text><text x="17" y="140">1</text><text x="211" y="140">${fmt(project.lengthBeats/project.beatsPerBar)}小節</text>${points.length?`<polyline points="${points.map(p=>`${16+p.beat/project.lengthBeats*213},${autoY(p.value)}`).join(' ')}" fill="none" stroke="#a8b883" stroke-width="1.5"/>`:''}${points.map((p,i)=>`<circle data-auto-point="${i}" class="${i===autoSelected?'selected':''}" cx="${16+p.beat/project.lengthBeats*213}" cy="${autoY(p.value)}" r="4"/>`).join('')}</svg><div class="field-row"><span class="inspector-note">開始からの拍</span><span class="inspector-note">値</span></div><div class="auto-points">${points.map((p,i)=>`<div class="auto-point ${i===autoSelected?'selected':''}"><input data-auto-beat="${i}" type="number" min="0" max="${project.lengthBeats}" step=".25" value="${fmt(p.beat)}" aria-label="点${i+1}の拍"><input data-auto-value="${i}" type="number" min="${min}" max="${max}" step="${autoParameter==='cutoff'?10:.01}" value="${fmt(p.value)}" aria-label="点${i+1}の値"><button data-action="remove-auto-point" data-index="${i}" aria-label="点を削除">×</button></div>`).join('')}</div><button class="wide-button" data-action="add-auto-point">＋ 点を追加</button>${points.length?'<button class="wide-button text-danger" data-action="clear-automation">この動きを消す</button>':''}</section>`;
 }
 
 function selectClip(id) {
@@ -482,7 +539,7 @@ async function onAction(action,button) {
     case 'scale-preset': {const preset=button.dataset.preset,div=preset==='19'?19:preset==='31'?31:12;$('#tuning-divisions').value=div;$('#tuning-scale').value=preset==='major'?'0, 2, 4, 5, 7, 9, 11':preset==='minor'?'0, 2, 3, 5, 7, 8, 10':Array.from({length:div},(_,i)=>i).join(', ');break;}
     case 'apply-tuning': {const divisions=number($('#tuning-divisions').value),scale=$('#tuning-scale').value.split(/[,\s]+/).filter(Boolean).map(Number);if(!Number.isInteger(divisions)||divisions<1||divisions>120||!scale.length||scale.some((s,i)=>!Number.isInteger(s)||s<0||s>=divisions||(i&&s<=scale[i-1])))throw new Error('音階は0から分割数−1までの整数を、小さい順に入力してください');commit({...project,tuning:{divisions,referenceHz:clamp(number($('#tuning-reference').value,440),300,600),root:clamp(number($('#tuning-root').value,60),0,120),scale}},'音律を変更');closeModal();break;}
     case 'import-wav': $('#wav-file').click();break;
-    case 'add-auto-point': {const points=activeAutoPoints(),beat=points.length?Math.min(project.lengthBeats,points.at(-1).beat+project.beatsPerBar):0,value=autoParameter==='cutoff'?activeTrack().patch.cutoff:activeTrack()[autoParameter];commit(putAutomation(project,trackId,autoParameter,[...points,{beat,value}]),'動きの点を追加');break;}
+    case 'add-auto-point': {const points=activeAutoPoints(),beat=points.length?Math.min(project.lengthBeats,points.at(-1).beat+project.beatsPerBar):0,value=automationDefault(activeTrack(),autoParameter);commit(putAutomation(project,trackId,autoParameter,[...points,{beat,value}]),'動きの点を追加');break;}
     case 'remove-auto-point': commit(putAutomation(project,trackId,autoParameter,activeAutoPoints().filter((_,i)=>i!==Number(button.dataset.index))),'動きの点を削除');break;
     case 'clear-automation': commit(editTrack(project,trackId,{automation:activeTrack().automation.filter(a=>a.parameter!==autoParameter)}),'動きを削除');break;
   }
@@ -538,6 +595,12 @@ async function onChange(target) {
     if(target.tagName==='SELECT')value=target.value;
     if(key==='instrument'&&value==='sample'&&!activeTrack().assetId) {$('#wav-file').click();renderInspector();return;}
     commit(editTrack(project,trackId,{[key]:value}),'トラックを編集');
+  } else if(scope==='synth') {
+    const track=activeTrack(), settings=synthSettings(track);
+    const [group,field]=key.split('.');
+    if(field) settings[group][field]=target.tagName==='SELECT'?target.value:value;
+    else settings[group]=value;
+    commit(editTrack(project,trackId,{patch:{...track.patch,synth:settings}}),'シンセを編集');
   } else if(scope==='patch') commit(editTrack(project,trackId,{patch:{...activeTrack().patch,[key]:value}}),'音色を編集');
   else if(scope==='pattern') {
     const pattern=activePattern();if(!pattern)return;
@@ -758,6 +821,7 @@ async function boot() {
     if(!bootstrap.project)throw new Error('プロジェクトを読み込めませんでした');
     instruments=bootstrap.instruments?.length?bootstrap.instruments.map(i=>typeof i==='string'?{id:i,name:INSTRUMENTS.find(([id])=>id===i)?.[1]??i}:i):instruments;
     version=bootstrap.version??'';midiSupported=!!bootstrap.capabilities?.midi;
+    synthDefaults=bootstrap.synthDefaults;synthRanges=bootstrap.synthRanges??{};
     project=bootstrap.project;history=new History(project);clipId=project.clips[0]?.id??null;trackId=activeClip()?.trackId??project.tracks[0]?.id??null;
     loaded=true;
     if(bootstrap.engine)applyStatus({engine:bootstrap.engine});

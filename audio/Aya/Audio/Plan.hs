@@ -4,7 +4,7 @@ module Aya.Audio.Plan
   ( PreparedPlan, preparePlan, validateAudioPlan, writePlan, checkFlatPlan
   , stableId, maxTracks, maxNotes, maxVoices, maxSongVoices, delayCapacity
   , trackStride, noteStride, sampleStride, planHeaderBytes, noteAt, trackAt
-  , planTailFrames, preparedSource, preparedBytes, lookupNote, automationValue
+  , planTailFrames, preparedSource, preparedBytes, lookupNote, automationValue, automationIntegral
   ) where
 
 import Aya.Audio.Native (slotBytes)
@@ -33,19 +33,22 @@ maxVoices = maxSongVoices + 32
 delayCapacity = 4 * sampleRate
 
 trackStride, noteStride, sampleStride, planHeaderBytes, hashCapacity :: Int
-trackStride = 192
+trackStride = 320
 noteStride = 48
 sampleStride = 32
 planHeaderBytes = 128
 hashCapacity = 65536
 
 flatPlanVersion :: Int32
-flatPlanVersion = 2
+flatPlanVersion = 3
+
+automationStride :: Int
+automationStride = 24
 
 data PreparedPlan = PreparedPlan
   { preparedSourceValue :: !AudioPlan
   , sortedNotes :: ![AudioNote]
-  , flattenedAutomation :: ![(Frame, Double)]
+  , flattenedAutomation :: ![(Frame, Double, Double)]
   , automationRanges :: ![[(Int, Int)]]
   , sampleOffsets :: ![Int]
   , layoutNotes :: !Int
@@ -113,25 +116,28 @@ preparePlan source = do
     within "Attack seconds" 0.001 10 (patchAttack patch)
     within "Release seconds" 0.005 20 (patchRelease patch)
     within "Cutoff Hz" 20 20000 (patchCutoff patch)
-    within "Resonance" 0 (if trackInstrument track == Wobble then 1 else 0.95) (patchResonance patch)
+    within "Resonance" 0 (if trackInstrument track `elem` [Wobble,Synth] then 1 else 0.95) (patchResonance patch)
     within "Tone" 0 1 (patchTone patch)
     within "Delay send" 0 1 (patchDelaySend patch)
     within "Delay beats" 0.03125 16 (patchDelayBeats patch)
     within "Delay feedback" 0 0.92 (patchDelayFeedback patch)
     within "Wobble cycles per quarter note" wobbleRateMin wobbleRateMax (patchWobbleRate patch)
+    forM_ (synthPatchRanges (patchSynth patch)) $ \(name,(lo,hi),value) ->
+      within ("Synth " <> name) lo hi value
     require (patchDelayBeats patch * 60 / planTempo source <= 4) "Tempo-synced delay exceeds four seconds; reduce delay beats"
     forM_ (trackSampleId track) $ \identity -> require (Set.member identity sampleIds) "Track refers to a missing sample asset"
     require (trackInstrument track /= Sample || maybe False (`Set.member` sampleIds) (trackSampleId track)) "A sample instrument needs a decoded WAV asset"
-    require (length (trackAutomation track) <= 3 && length (map automationParameter (trackAutomation track)) == Set.size (Set.fromList (map automationParameter (trackAutomation track)))) "Each automation parameter may appear once per track"
+    let parameters = map automationParameter (trackAutomation track)
+    require (length parameters == Set.size (Set.fromList parameters)) "Each automation parameter may appear once per track"
     forM_ (trackAutomation track) $ \lane -> do
       let points = automationPoints lane
+          parameter = automationParameter lane
+          (lo,hi) = parameterRange parameter
+      require (supportsParameter (trackInstrument track) parameter) "Automation parameter does not belong to this instrument"
       require (map fst points == Set.toAscList (Set.fromList (map fst points))) "Automation frames must be strictly increasing"
       forM_ points $ \(frame,value) -> do
         require (frame >= 0 && frame <= planLengthFrames source) "Automation point lies outside the song"
-        case automationParameter lane of
-          Gain -> within "Automated gain" 0 4 value
-          Pan -> within "Automated pan" (-1) 1 value
-          Cutoff -> within "Automated cutoff" 20 20000 value
+        within ("Automated " <> Text.pack (show parameter)) lo hi value
   forM_ notes $ \note -> do
     require (Set.member (noteTrackId note) trackIds) "Note refers to a missing track"
     require (noteStartFrame note >= 0 && noteDurationFrames note > 0 && noteStartFrame note < planLengthFrames source && noteDurationFrames note <= endLimit && noteStartFrame note + noteDurationFrames note <= planLengthFrames source) "A note interval lies outside the song"
@@ -150,13 +156,13 @@ preparePlan source = do
       peak = maximum (0 : scanl (\count (_,delta) -> count + delta) 0 groupedOccupancy)
   require (peak <= maxSongVoices) ("Arrangement needs " <> Text.pack (show peak) <> " simultaneous voices including release tails; capacity is 256")
   require (sampleValues <= 24 * 1024 * 1024) "Decoded samples exceed 96 MiB; trim the WAV assets or use shorter material"
-  let lanes track = [maybe [] automationPoints (findLane parameter (trackAutomation track)) | parameter <- [Gain,Pan,Cutoff]]
+  let lanes track = [maybe [] (laneSamples parameter) (findLane parameter (trackAutomation track)) | parameter <- [minBound .. maxBound]]
       allLanes = map lanes tracks
       (pointCount,ranges) = mapAccumL rangesForTrack 0 allLanes
       points = concat (concat allLanes)
       notesOffset = planHeaderBytes + length tracks * trackStride
       automationOffset = notesOffset + length notes * noteStride
-      samplesOffset = automationOffset + pointCount * 16
+      samplesOffset = automationOffset + pointCount * automationStride
       hashesOffset = samplesOffset + length samples * sampleStride
       intervalsOffset = hashesOffset + hashCapacity * 4
       pcmOffset = intervalsOffset + hashCapacity * 8
@@ -168,12 +174,29 @@ preparePlan source = do
   validateHashProbes (map (stableId . noteId) orderedNotes)
   pure (PreparedPlan source orderedNotes points ranges pcmOffsets notesOffset automationOffset samplesOffset hashesOffset intervalsOffset pcmOffset bytes)
   where
+    laneSamples parameter lane
+      | parameter == WobbleRate = integralSamples [(frame, cyclesPerFrame (planTempo source) rate) | (frame,rate) <- automationPoints lane]
+      | otherwise = [(frame,value,0) | (frame,value) <- automationPoints lane]
     findLane _ [] = Nothing
     findLane parameter (lane:rest) | automationParameter lane == parameter = Just lane
                                  | otherwise = findLane parameter rest
     rangesForTrack offset lanes = mapAccumL (\start points -> (start + length points,(start,length points))) offset lanes
     groupOnFirst [] = []
     groupOnFirst (first:rest) = let (same,remaining) = span ((== fst first) . fst) rest in (first:same) : groupOnFirst remaining
+
+cyclesPerFrame :: Double -> Double -> Double
+cyclesPerFrame tempo rate = rate * tempo / (60 * fromIntegral sampleRate)
+
+integralSamples :: [(Frame,Double)] -> [(Frame,Double,Double)]
+integralSamples [] = []
+integralSamples ((frame,value):points) = first : tailSamples first points
+  where
+    first = (frame,value,fromIntegral frame*value)
+    tailSamples _ [] = []
+    tailSamples (previousFrame,previousValue,previousArea) ((time,rate):rest) =
+      let area = previousArea + fromIntegral (time-previousFrame) * (rate+previousValue) * 0.5
+          point = (time,rate,area)
+      in point : tailSamples point rest
 
 validateHashProbes :: [Word64] -> Either AudioError ()
 validateHashProbes identities = () <$ foldM insert IntMap.empty identities
@@ -217,9 +240,9 @@ writePlan target prepared = do
     forM_ (zip [flatGain,flatPan,flatAttack,flatRelease,flatCutoff,flatResonance,flatTone,flatDelaySend,flatDelayFeedback] [trackGain track,trackPan track,patchAttack patch,patchRelease patch,patchCutoff patch,patchResonance patch,patchTone patch,patchDelaySend patch,patchDelayFeedback patch]) $ \(offset,value) -> pokeByteOff pointer offset value
     pokeByteOff pointer flatDelayFrames (max 1 (round (patchDelayBeats patch * 60 / planTempo source * fromIntegral sampleRate)) :: Int32)
     pokeByteOff pointer flatSampleIndex (fromIntegral (maybe (-1) (\identity -> Map.findWithDefault (-1) identity sampleIndexes) (trackSampleId track)) :: Int32)
-    let cyclesPerFrame = patchWobbleRate patch * planTempo source / (60 * fromIntegral sampleRate)
-    pokeByteOff pointer flatWobbleStep cyclesPerFrame
-    forM_ (zip [flatAutomationRanges,flatAutomationRanges+8,flatAutomationRanges+16] ranges) $ \(offset,(start,count)) -> do
+    pokeByteOff pointer flatWobbleStep (cyclesPerFrame (planTempo source) (patchWobbleRate patch))
+    writeSynthPatch pointer (patchSynth patch)
+    forM_ (zip [flatAutomationRanges,flatAutomationRanges+8 ..] ranges) $ \(offset,(start,count)) -> do
       pokeByteOff pointer offset (fromIntegral start :: Int32)
       pokeByteOff pointer (offset+4) (fromIntegral count :: Int32)
   forM_ (zip [0..] notes) $ \(index,note) -> do
@@ -229,9 +252,11 @@ writePlan target prepared = do
     pokeByteOff pointer flatNoteStart (noteStartFrame note)
     pokeByteOff pointer flatNoteEnd (noteStartFrame note + noteDurationFrames note)
     pokeByteOff pointer flatNoteFrequency (noteFrequency note); pokeByteOff pointer flatNoteVelocity (noteVelocity note)
-  forM_ (zip [0..] (flattenedAutomation prepared)) $ \(index,(frame,value)) -> do
-    pokeByteOff target (layoutAutomation prepared + index*16) frame
-    pokeByteOff target (layoutAutomation prepared + index*16+8) value
+  forM_ (zip [0..] (flattenedAutomation prepared)) $ \(index,(frame,value,area)) -> do
+    let offset = layoutAutomation prepared + index*automationStride
+    pokeByteOff target offset frame
+    pokeByteOff target (offset+8) value
+    pokeByteOff target (offset+16) area
   forM_ (zip3 [0..] samples (sampleOffsets prepared)) $ \(index,sample,offset) -> do
     let pointer = target `plusPtr` (layoutSamples prepared + index * sampleStride)
         pcm = samplePCM sample
@@ -281,7 +306,7 @@ checkFlatPlan plan = do
     automation >= 0 && automation <= 65536 && samples >= 0 && samples <= 32 &&
     notesOffset == fromIntegral planHeaderBytes+fromIntegral tracks*fromIntegral trackStride &&
     automationOffset == notesOffset+fromIntegral notes*fromIntegral noteStride &&
-    samplesOffset == automationOffset+fromIntegral automation*16 &&
+    samplesOffset == automationOffset+fromIntegral automation*fromIntegral automationStride &&
     hashesOffset == samplesOffset+fromIntegral samples*fromIntegral sampleStride &&
     intervalsOffset == hashesOffset+fromIntegral hashCapacity*4 &&
     pcmOffset == intervalsOffset+fromIntegral hashCapacity*8 && bytes >= pcmOffset && bytes <= fromIntegral slotBytes)
@@ -312,31 +337,87 @@ lookupNote plan identity = do
                 else probe ((position+1) .&. (hashCapacity-1)) (remaining-1)
   probe (fromIntegral identity .&. (hashCapacity-1)) 64
 
-automationValue :: Ptr Word8 -> Ptr Word8 -> Int -> Frame -> Double -> IO Double
-automationValue plan track lane frame fallback = do
-  start <- peekByteOff track (flatAutomationRanges+lane*8) :: IO Int32
-  count <- peekByteOff track (flatAutomationRanges+4+lane*8) :: IO Int32
-  offset <- peekByteOff plan flatAutomationOffset :: IO Int64
-  let base = plan `plusPtr` (fromIntegral offset + fromIntegral start*16)
-      valueAt index = peekByteOff base (index*16+8) :: IO Double
-      frameAt index = peekByteOff base (index*16) :: IO Int64
-      search !lo !hi
-        | hi-lo <= 1 = pure lo
-        | otherwise = do
-            let middle = (lo+hi) `quot` 2
-            time <- frameAt middle
-            if time <= frame then search middle hi else search lo middle
+writeSynthPatch :: Ptr Word8 -> SynthPatch -> IO ()
+writeSynthPatch track patch = do
+  let oscA = synthOscA patch
+      oscB = synthOscB patch
+  pokeByteOff track flatSynthShapeA (fromIntegral (fromEnum (oscShape oscA)) :: Int32)
+  pokeByteOff track flatSynthShapeB (fromIntegral (fromEnum (oscShape oscB)) :: Int32)
+  forM_
+    [ (flatSynthRatioA,oscRatio oscA), (flatSynthRatioB,oscRatio oscB)
+    , (flatSynthLevelA,oscLevel oscA), (flatSynthLevelB,oscLevel oscB)
+    , (flatSynthModRatio,synthModRatio patch), (flatSynthPmIndex,synthPmIndex patch)
+    , (flatSynthPmDepth,synthPmDepth patch), (flatSynthFold,synthFold patch)
+    , (flatSynthDrive,synthDrive patch), (flatSynthBias,synthBias patch)
+    , (flatSynthSubLevel,synthSubLevel patch), (flatSynthSubRatio,synthSubRatio patch)
+    , (flatSynthFormant,synthFormant patch), (flatSynthVowel,synthVowel patch)
+    , (flatSynthVowelDepth,synthVowelDepth patch), (flatSynthMotionSkew,synthMotionSkew patch)
+    , (flatSynthOscBPm,synthOscBPm patch), (flatSynthRingMix,synthRingMix patch)
+    ] $ \(offset,value) -> pokeByteOff track offset value
+
+automationValue :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double -> IO Double
+automationValue plan track lane frame fallback =
+  withAutomationSegment plan track lane frame fallback $ \left right elapsed width ->
+    pure (left + (right-left) * fromIntegral elapsed / fromIntegral width)
+{-# INLINE automationValue #-}
+
+-- Prefix integral of a rate lane in cycles, including constant extrapolation.
+-- Used only when starting a chased voice. Playback advances its own phase.
+automationIntegral :: Ptr Word8 -> Ptr Word8 -> Frame -> Frame -> Double -> IO Double
+automationIntegral plan track start end fallback
+  | end <= start = pure 0
+  | otherwise = do
+      count <- peekByteOff track (flatAutomationRanges+4+fromEnum WobbleRate*8) :: IO Int32
+      if count <= 0 then pure (fromIntegral (end-start)*fallback) else do
+        startArea <- at start
+        endArea <- at end
+        pure (endArea-startArea)
+  where
+    at frame = withAutomationPoints plan track WobbleRate frame 0 $ \left right elapsed width -> do
+      rate <- peekByteOff left 8 :: IO Double
+      nextRate <- peekByteOff right 8 :: IO Double
+      prefix <- peekByteOff left 16 :: IO Double
+      let step = fromIntegral elapsed
+      pure (prefix + step*(rate + 0.5*(nextRate-rate)*step/fromIntegral width))
+{-# INLINE automationIntegral #-}
+
+withAutomationSegment :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double
+                      -> (Double -> Double -> Frame -> Frame -> IO Double) -> IO Double
+withAutomationSegment plan track lane frame fallback apply =
+  withAutomationPoints plan track lane frame fallback $ \left right elapsed width -> do
+    value <- peekByteOff left 8
+    next <- peekByteOff right 8
+    apply value next elapsed width
+{-# INLINE withAutomationSegment #-}
+
+withAutomationPoints :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double
+                     -> (Ptr Word8 -> Ptr Word8 -> Frame -> Frame -> IO Double) -> IO Double
+withAutomationPoints plan track lane frame fallback apply = do
+  let rangeOffset = flatAutomationRanges+fromEnum lane*8
+  count <- peekByteOff track (rangeOffset+4) :: IO Int32
   if count <= 0 then pure fallback else do
+    start <- peekByteOff track rangeOffset :: IO Int32
+    offset <- peekByteOff plan flatAutomationOffset :: IO Int64
+    let base = plan `plusPtr` (fromIntegral offset + fromIntegral start*automationStride)
+        pointAt index = base `plusPtr` (index*automationStride)
+        frameAt index = peekByteOff (pointAt index) 0 :: IO Frame
+        search !lo !hi
+          | hi-lo <= 1 = pure lo
+          | otherwise = do
+              let middle = (lo+hi) `quot` 2
+              time <- frameAt middle
+              if time <= frame then search middle hi else search lo middle
+        atBoundary index distance = apply (pointAt index) (pointAt index) distance 1
     firstFrame <- frameAt 0
-    if frame <= firstFrame then valueAt 0 else do
+    if frame <= firstFrame then atBoundary 0 (frame-firstFrame) else do
       let lastIndex = fromIntegral count-1
       lastFrame <- frameAt lastIndex
-      if frame >= lastFrame then valueAt lastIndex else do
+      if frame >= lastFrame then atBoundary lastIndex (frame-lastFrame) else do
         index <- search 0 lastIndex
-        leftFrame <- frameAt index; rightFrame <- frameAt (index+1)
-        left <- valueAt index; right <- valueAt (index+1)
-        pure (left + (right-left) * fromIntegral (frame-leftFrame) / fromIntegral (rightFrame-leftFrame))
-{-# INLINE automationValue #-}
+        leftFrame <- frameAt index
+        rightFrame <- frameAt (index+1)
+        apply (pointAt index) (pointAt (index+1)) (frame-leftFrame) (rightFrame-leftFrame)
+{-# INLINE withAutomationPoints #-}
 
 planTailFrames :: AudioPlan -> Frame
 planTailFrames plan = ceiling ((maximum (0.1 : map tailSeconds (planTracks plan))) * fromIntegral sampleRate)

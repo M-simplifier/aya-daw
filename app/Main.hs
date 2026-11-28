@@ -13,8 +13,10 @@ import Control.Concurrent.MVar
 import Control.Exception (IOException, bracket, catch, displayException, try)
 import Control.Monad (forM, void)
 import Data.Aeson
+import qualified Data.Aeson.Key as Key
 import Data.Aeson.Types (Parser, parseEither)
 import qualified Data.ByteString as BS
+import qualified Aya.Audio.Types as AudioTypes
 import qualified Data.ByteString.Base64 as Base64
 import qualified Data.ByteString.Char8 as BSC
 import qualified Data.ByteString.Lazy as LBS
@@ -145,6 +147,8 @@ route session request = case (requestMethod request,pathInfo request) of
     compilation <- readMVar (sessionCompilation session); statusValue <- status session
     pure (json status200 (object ["project" .= compiledProject compilation,"resolved" .= compiledResolved compilation,
       "instruments" .= [object ["id" .= ident,"name" .= name] | (ident,name) <- instrumentNames],
+      "synthDefaults" .= synthPatchJSON (patchSynth defaultPatch),
+      "synthRanges" .= object [Key.fromText name .= bounds | (name,bounds,_) <- AudioTypes.synthPatchRanges (patchSynth defaultPatch)],
       "engine" .= statusValue,"version" .= ("0.1.0" :: Text),
       "capabilities" .= object ["midi" .= True,"keyboardGate" .= True]]))
   ("GET",["api","example"]) -> pure (json status200 exampleProject)

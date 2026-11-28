@@ -27,6 +27,8 @@ library
     Aya.Audio.Native
     Aya.Audio.Wave
     Aya.Audio.Wobble
+    Aya.Audio.Synth
+    Aya.Audio.Oscillator
     Aya.Audio.Reference
     Aya.Audio.Layout
     Aya.Audio.Diagnostics

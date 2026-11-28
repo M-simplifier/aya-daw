@@ -1,7 +1,7 @@
 export const INSTRUMENTS = [
   ['bass', 'ベース'], ['pad', 'パッド'], ['bell', 'ベル'], ['lead', 'リード'],
   ['pluck', 'プラック'], ['kick', 'キック'], ['snare', 'スネア'], ['hat', 'ハット'], ['sample', 'サンプル'],
-  ['wobble', 'グロウル'],
+  ['wobble', 'グロウル'], ['synth', 'シンセ'],
 ];
 export const DEFAULT_WOBBLE_RATE = 2;
 export const COLORS = ['#cf9b68', '#73afa7', '#8e9cc1', '#b494bb', '#a6b97b', '#cf857c', '#b8aa79', '#7ca6b7'];
@@ -17,6 +17,10 @@ export function makeTrack(index = 0, instrument = 'pluck') {
     delaySend: 0.15, delayBeats: 0.75, delayFeedback: 0.3};
   if (instrument === 'wobble') Object.assign(patch, {
     attack: 0.006, release: 0.13, cutoff: 4200, resonance: 0.65, tone: 0.62,
+    delaySend: 0, wobbleRate: DEFAULT_WOBBLE_RATE,
+  });
+  if (instrument === 'synth') Object.assign(patch, {
+    attack: 0.008, release: 0.17, cutoff: 7200, resonance: 0.2,
     delaySend: 0, wobbleRate: DEFAULT_WOBBLE_RATE,
   });
   return {id: uid('track'), name: label, color: COLORS[index % COLORS.length], instrument,

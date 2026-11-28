@@ -56,11 +56,15 @@ toAudioPlan compilation = do
     project = compiledProject compilation; resolved = compiledResolved compilation
     frame = beatFrame (projectTempo project)
     anySolo = any trackSolo (projectTracks project)
-    audioTrack track = Right (Audio.AudioTrack (unId (trackId track)) (audioInstrument (trackInstrument track)) (trackGain track) (trackPan track)
+    audioTrack track = Right (Audio.AudioTrack (unId (trackId track)) instrument (trackGain track) (trackPan track)
         (trackMute track || (anySolo && not (trackSolo track))) (audioPatch (trackPatch track))
-        (unId <$> trackAssetId track) (map audioAutomation (trackAutomation track)))
+        (unId <$> trackAssetId track) lanes)
+      where
+        instrument = audioInstrument (trackInstrument track)
+        lanes = filter (Audio.supportsParameter instrument . Audio.automationParameter)
+          (map audioAutomation (trackAutomation track))
     audioAutomation automation = Audio.Automation parameter [(frame (pointBeat p),pointValue p) | p <- automationPoints automation]
-      where parameter = case automationParameter automation of Pan -> Audio.Pan; Cutoff -> Audio.Cutoff; Gain -> Audio.Gain
+      where parameter = audioParameter (automationParameter automation)
     audioNote note =
       let start = frame (resolvedStart note)
           duration = frame (resolvedStart note + resolvedDuration note) - start
@@ -76,10 +80,5 @@ audioPatch patch = Audio.AudioPatch
   , Audio.patchTone = patchTone patch, Audio.patchDelaySend = patchDelaySend patch
   , Audio.patchDelayBeats = patchDelayBeats patch, Audio.patchDelayFeedback = patchDelayFeedback patch
   , Audio.patchWobbleRate = patchWobbleRate patch
+  , Audio.patchSynth = patchSynth patch
   }
-
-audioInstrument :: Instrument -> Audio.Instrument
-audioInstrument instrument = case instrument of
-  Bass -> Audio.Bass; Pad -> Audio.Pad; Bell -> Audio.Bell; Lead -> Audio.Lead; Pluck -> Audio.Pluck
-  Kick -> Audio.Kick; Snare -> Audio.Snare; Hat -> Audio.Hat; Sample -> Audio.Sample
-  Wobble -> Audio.Wobble

@@ -8,8 +8,10 @@ module Aya.Audio.Kernel
   ) where
 
 import Aya.Audio.Layout
+import Aya.Audio.Oscillator (sineSize, sineSample, wrapPhase, polyBlep)
 import Aya.Audio.Plan
-import Aya.Audio.Types (Frame, Instrument(Wobble), sampleRate)
+import Aya.Audio.Types (Frame, Instrument(Wobble,Synth), Parameter(Gain,Pan,Cutoff,WobbleRate), sampleRate)
+import Aya.Audio.Synth (mixSynth, updateSynthControls)
 import Aya.Audio.Wobble (wobbleSource)
 import Control.Exception (bracket)
 import Control.Monad (when)
@@ -26,9 +28,6 @@ data Runtime = Runtime
   , trackSlots :: !(Ptr Int32)
   , sineTable :: !(Ptr Double)
   }
-
-sineSize :: Int
-sineSize = 8192
 
 withRuntime :: (Runtime -> IO a) -> IO a
 withRuntime action =
@@ -165,6 +164,8 @@ installPlan runtime@Runtime{trackSlots,transport} plan = do
             slot <- if existing >= 0 then pure existing else findVacant 0
             when (slot >= 0) $ do
               let state = trackState runtime slot
+              previousInstrument <- readI state stateInstrument
+              instrument <- readI track flatInstrument
               when (existing < 0) $ do
                 fillBytes state 0 stateBytes
                 writeId state stateTrackId identity
@@ -181,6 +182,12 @@ installPlan runtime@Runtime{trackSlots,transport} plan = do
                 writeD state stateFilterDamping (2-1.9*resonance)
                 delayFrames <- readI track flatDelayFrames
                 writeD state stateDelayFrames (fromIntegral delayFrames)
+              let synthChanged = existing >= 0 && previousInstrument /= instrument
+                    && (previousInstrument == synthOrdinal || instrument == synthOrdinal)
+              writeI state stateInstrument instrument
+              writeI state stateSynthChanged (if synthChanged then 1 else 0)
+              when synthChanged (beginTransition transport)
+              updateVoiceControls plan track state instrument position
               writeI state statePlanIndex (fromIntegral index); writeI state stateActive 1
               pokeElemOff trackSlots index (fromIntegral slot)
             assign (index+1)
@@ -210,6 +217,9 @@ installPlan runtime@Runtime{trackSlots,transport} plan = do
                       else forceRelease voice
                     readD note flatNoteFrequency >>= writeD voice voiceTargetFrequency
                     readD note flatNoteVelocity >>= writeD voice voiceVelocity
+                currentSlot <- readI voice voiceTrackSlot
+                changed <- readI (trackState runtime (fromIntegral currentSlot)) stateSynthChanged
+                when (changed /= 0) (fillBytes (voice `plusPtr` voiceSynth) 0 (voiceOnsetFrame-voiceSynth))
             migrateVoice (index+1)
       retireTracks !slot !retired
         | slot >= maxTracks = pure retired
@@ -354,6 +364,8 @@ startVoice runtime@Runtime{transport} identity slot kind duration age frequency 
       readId (trackState runtime slot) stateTrackId >>= writeId voice voiceTrackId
       writeI voice voiceActive 1; writeI voice voiceTrackSlot (fromIntegral slot); writeI voice voiceOrigin kind
       writeF voice voiceGateFrames duration; writeF voice voiceAge age
+      position <- readF transport transportFrame
+      writeF voice voiceOnsetFrame (position-age)
       writeD voice voiceFrequency frequency; writeD voice voiceTargetFrequency frequency
       writeD voice voiceVelocity velocity
       let mixedSeed = identity `xor` 0x9e3779b97f4a7c15
@@ -444,18 +456,28 @@ updateControls runtime plan frame = walk 0
             index <- readI state statePlanIndex
             let track = trackAt plan (fromIntegral index)
             gain <- readD track flatGain; pan <- readD track flatPan; cutoff <- readD track flatCutoff
-            !targetGain <- automationValue plan track 0 frame gain
-            !targetPan <- automationValue plan track 1 frame pan
-            !targetCutoff <- automationValue plan track 2 frame cutoff
+            !targetGain <- automationValue plan track Gain frame gain
+            !targetPan <- automationValue plan track Pan frame pan
+            !targetCutoff <- automationValue plan track Cutoff frame cutoff
             muted <- readI track flatMuted
             writeD state stateTargetGain (if muted /= 0 then 0 else targetGain)
             writeD state stateTargetPan targetPan
             writeD state stateTargetFilterG (tan (pi*targetCutoff/fromIntegral sampleRate))
             resonance <- readD track flatResonance
             writeD state stateFilterDamping (2-1.9*resonance)
+            instrument <- readI state stateInstrument
+            updateVoiceControls plan track state instrument frame
           walk (slot+1)
 
 {-# INLINE updateControls #-}
+
+updateVoiceControls :: Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Int32 -> Frame -> IO ()
+updateVoiceControls plan track state instrument frame = do
+  when (instrument == wobbleOrdinal || instrument == synthOrdinal) $ do
+    fallback <- readD track flatWobbleStep
+    automationValue plan track WobbleRate frame fallback >>= writeD state stateWobbleStep
+  when (instrument == synthOrdinal) (updateSynthControls plan track state frame)
+{-# INLINE updateVoiceControls #-}
 
 renderVoices :: Runtime -> Ptr Word8 -> Int -> IO ()
 renderVoices runtime plan = walk
@@ -482,55 +504,64 @@ renderVoice runtime plan voice = do
   let attackFrames = attackSeconds*fromIntegral sampleRate
       releaseFrames = releaseSeconds*fromIntegral sampleRate
       naturalReleaseAge = max 0 (age-duration)
-      releaseAge = if forcedRelease >= 0 then forcedRelease else naturalReleaseAge
+      !releaseAge = if forcedRelease >= 0 then forcedRelease else naturalReleaseAge
       heldLevel = min 1 (fromIntegral (min (age+1) duration)/attackFrames)
       releaseLevel = if forcedRelease >= 0 then frozenLevel else heldLevel
-      envelope = releaseLevel * max 0 (1-fromIntegral releaseAge/releaseFrames)
+      !envelope = releaseLevel * max 0 (1-fromIntegral releaseAge/releaseFrames)
   if (age >= duration || forcedRelease >= 0) && fromIntegral releaseAge >= releaseFrames then writeI voice voiceActive 0 else do
     frequency <- readD voice voiceFrequency; targetFrequency <- readD voice voiceTargetFrequency
     velocity <- readD voice voiceVelocity
     tone <- readD track flatTone
     instrument <- readI track flatInstrument
-    let nextFrequency = frequency + 0.003*(targetFrequency-frequency)
-    (filteredLeft,filteredRight) <- if instrument == wobbleOrdinal
-      then do
-        (root,body) <- renderWobble runtime track voice age nextFrequency tone
+    let !nextFrequency = frequency + 0.003*(targetFrequency-frequency)
+        mix voiceLeft voiceRight = do
+          left <- readD state stateMixL; right <- readD state stateMixR
+          writeD state stateMixL (left+voiceLeft); writeD state stateMixR (right+voiceRight)
+    case instrument of
+      kind | kind == synthOrdinal -> do
+        mixSynth (sineTable runtime) plan track state voice age nextFrequency envelope velocity
+      kind | kind == wobbleOrdinal -> do
+        (root,body) <- renderWobble runtime plan track state voice age nextFrequency tone
         g <- readD state stateFilterG
         let low = root*envelope*velocity
             mids = body*envelope*velocity
             damping = sqrt 2
         bodyLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping mids
         bodyRight <- filterSample voice voiceFilterLowR voiceFilterBandR g damping mids
-        pure (low+bodyLeft,low+bodyRight)
-      else do
+        mix (low+bodyLeft) (low+bodyRight)
+      _ -> do
         (sourceLeft,sourceRight) <- instrumentSample runtime plan track voice instrument age nextFrequency tone
         g <- readD state stateFilterG; damping <- readD state stateFilterDamping
         filteredLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping (sourceLeft*envelope*velocity)
         filteredRight <- filterSample voice voiceFilterLowR voiceFilterBandR g damping (sourceRight*envelope*velocity)
-        pure (filteredLeft,filteredRight)
-    left <- readD state stateMixL; right <- readD state stateMixR
-    writeD state stateMixL (left+filteredLeft); writeD state stateMixR (right+filteredRight)
+        mix filteredLeft filteredRight
     writeD voice voiceFrequency nextFrequency; writeF voice voiceAge (age+1)
     writeD voice voiceEnvelopeLevel envelope
     when (forcedRelease >= 0) (writeF voice voiceReleaseAge (forcedRelease+1))
 {-# INLINE renderVoice #-}
 
-wobbleOrdinal :: Int32
+wobbleOrdinal, synthOrdinal :: Int32
 wobbleOrdinal = fromIntegral (fromEnum Wobble)
+synthOrdinal = fromIntegral (fromEnum Synth)
 
-renderWobble :: Runtime -> Ptr Word8 -> Ptr Word8 -> Frame -> Double -> Double -> IO (Double,Double)
-renderWobble runtime track voice age frequency targetTone = do
+renderWobble :: Runtime -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
+             -> Frame -> Double -> Double -> IO (Double,Double)
+renderWobble runtime plan track state voice age frequency targetTone = do
   phase <- readD voice voicePhase
   previousMotion <- readD voice voiceWobblePhase
   previousTone <- readD voice voiceWobbleTone
   previousResonance <- readD voice voiceWobbleResonance
   targetResonance <- readD track flatResonance
-  motionStep <- readD track flatWobbleStep
+  motionStep <- readD state stateWobbleStep
+  !motion <- if previousMotion < 0 then do
+      fallback <- readD track flatWobbleStep
+      onsetFrame <- readF voice voiceOnsetFrame
+      wrapPhase <$> automationIntegral plan track onsetFrame (onsetFrame+age) fallback
+    else pure previousMotion
   let initial = previousMotion < 0
-      motion = if initial then wrapPhase (fromIntegral age*motionStep) else previousMotion
       follow previous target = if initial then target else previous+0.006*(target-previous)
-      tone = follow previousTone targetTone
-      resonance = follow previousResonance targetResonance
+      !tone = follow previousTone targetTone
+      !resonance = follow previousResonance targetResonance
       onset = max 0 (1-fromIntegral age/(0.045*fromIntegral sampleRate))
   writeD voice voicePhase (wrapPhase (phase+frequency/fromIntegral sampleRate))
   writeD voice voiceWobblePhase (wrapPhase (motion+motionStep))
@@ -643,12 +674,7 @@ samplePCMFrame plan track voice frequency = do
 {-# INLINE samplePCMFrame #-}
 
 sineAt :: Runtime -> Double -> IO Double
-sineAt Runtime{sineTable} phase = do
-  let position = wrapPhase phase*fromIntegral sineSize
-      index = min (sineSize-1) (floor position)
-      fraction = position-fromIntegral index
-  first <- peekElemOff sineTable index; second <- peekElemOff sineTable (index+1)
-  pure (first+(second-first)*fraction)
+sineAt Runtime{sineTable} = sineSample sineTable
 {-# INLINE sineAt #-}
 
 nextNoise :: Ptr Word8 -> IO Double
@@ -660,17 +686,6 @@ nextNoise voice = do
   writeId voice voiceNoiseSeed next
   pure (fromIntegral (next `shiftR` 11)*(1/9007199254740992)*2-1)
 {-# INLINE nextNoise #-}
-
-polyBlep :: Double -> Double -> Double
-polyBlep phase dt
-  | phase < dt = let t = phase/dt in t+t-t*t-1
-  | phase > 1-dt = let t = (phase-1)/dt in t*t+t+t+1
-  | otherwise = 0
-{-# INLINE polyBlep #-}
-
-wrapPhase :: Double -> Double
-wrapPhase phase = phase-fromIntegral (floor phase :: Int)
-{-# INLINE wrapPhase #-}
 
 finiteClip :: Double -> Double
 finiteClip value | isNaN value || isInfinite value = 0

@@ -7,6 +7,7 @@ import Aya.Example
 import Aya.Project
 import qualified Aya.Midi as Midi
 import qualified Aya.Audio as Audio
+import qualified Aya.Audio.Types as AudioTypes
 import Control.Monad (unless)
 import Data.Aeson (eitherDecode,encode)
 import Data.Binary.Put
@@ -68,6 +69,7 @@ main = do
         asset <- assetFromWave (Id "sample") "impulse.wav" waveFixture
         pure (isLeft (decodeAsset asset {assetFrames=999}))
     , test "legacy patches use the default wobble rate and explicit rates survive JSON and compilation" wobblePatchRoundTrip
+    , test "synth ratios, routing and automation survive save/reopen and reach the audio plan" synthPatchRoundTrip
     , test "wobble rates outside the range and nonfinite values are rejected" $ Right
         (all (isLeft . compileProject . wobbleProject) [0.49,4.01,0/0,1/0])
     , test "malformed WAV is rejected" $ Right (isLeft (assetFromWave (Id "broken") "broken.wav" "RIFF1234bad"))
@@ -185,6 +187,31 @@ wobblePatchRoundTrip = do
   pure (eitherDecode legacy == Right defaultPatch && decoded == project &&
     map Audio.trackInstrument (Audio.planTracks plan) == [Audio.Wobble] &&
     map (Audio.patchWobbleRate . Audio.trackPatch) (Audio.planTracks plan) == [3])
+
+synthPatchRoundTrip :: Either [DomainError] Bool
+synthPatchRoundTrip = do
+  let synth = AudioTypes.defaultSynthPatch
+        {AudioTypes.synthOscB = AudioTypes.Oscillator AudioTypes.Sine 2.713 0.61,
+         AudioTypes.synthOscBPm = 0.6, AudioTypes.synthRingMix = 0.54}
+      source = wobbleProject 3.5
+      track = (defaultTrack (Id "track-1") "bronze" Synth)
+        {trackPatch=defaultPatch {patchSynth=synth,patchWobbleRate=3.5},
+         trackAutomation=[Automation WobbleRate [Point 0 1,Point 3 3],
+                          Automation Drive [Point 0 0,Point 3 1.3]]}
+      project = source {projectTracks = [track]}
+      invalid = project {projectTracks = [track {trackPatch=defaultPatch
+        {patchSynth=synth {AudioTypes.synthRingMix=1.1}}}]}
+      malformed = "{\"attack\":0.01,\"release\":0.35,\"cutoff\":7000,\"resonance\":0.12,\"tone\":0.5,\"delaySend\":0.15,\"delayBeats\":0.75,\"delayFeedback\":0.32,\"synth\":{\"oscA\":{\"shape\":\"noise\"}}}"
+  reopened <- either (const (Left (problem "patch" "decode" "Synth project failed to decode"))) Right
+    (eitherDecode (encode project))
+  plan <- compileProject reopened >>= toAudioPlan
+  pure (reopened == project && isLeft (compileProject invalid)
+    && isLeft (eitherDecode malformed :: Either String Patch)
+    && case Audio.planTracks plan of
+         [result] -> Audio.trackInstrument result == Audio.Synth
+           && Audio.patchSynth (Audio.trackPatch result) == synth
+           && map Audio.automationParameter (Audio.trackAutomation result) == [AudioTypes.WobbleRate,AudioTypes.Drive]
+         _ -> False)
 
 renderRoundTrip :: IO Bool
 renderRoundTrip = do

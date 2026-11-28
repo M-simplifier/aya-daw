@@ -162,7 +162,7 @@ trackKeys = ["id","name","instrument","gain","pan","color","asset","patch","auto
 assetKeys = ["id","file","name"]
 patternKeys = ["id","name","length","notes","generator","motif","transforms"]
 clipKeys = ["track","pattern","at","length","transpose","gain"]
-patchKeys = ["attack","release","cutoff","resonance","tone","delaySend","delayBeats","delayFeedback","wobbleRate"]
+patchKeys = ["attack","release","cutoff","resonance","tone","delaySend","delayBeats","delayFeedback","wobbleRate","synth"]
 generatorKeys = ["kind","steps","pulses","rotation","root","octaves","gate","seed","degrees","velocity"]
 transformKeys = ["kind","amount"]
 automationKeys = ["parameter","points"]
@@ -182,8 +182,9 @@ parseTrack = strictObject "track" trackKeys $ \fields -> do
   color <- fromMaybe (trackColor track) <$> optionalWith fields "color" parseColor
   asset <- fields .:? "asset"
   patch <- fromMaybe defaultPatch <$> optionalWith fields "patch" parsePatch
-  lanes <- fromMaybe [] <$> optionalWith fields "automation" (items "automation lanes" 3 (const parseAutomation))
+  lanes <- fromMaybe [] <$> optionalWith fields "automation" (items "automation lanes" laneCount (const parseAutomation))
   pure track {trackGain = gain, trackPan = pan, trackColor = color, trackAssetId = asset, trackPatch = patch, trackAutomation = lanes}
+  where laneCount = length ([minBound .. maxBound] :: [AutomationParameter])
 
 parseColor :: Value -> Parser Text
 parseColor = withText "color" $ \color ->
@@ -199,6 +200,7 @@ parsePatch = strictObject "patch" patchKeys $ \fields -> do
         <*> setting "tone" patchTone <*> setting "delaySend" patchDelaySend
         <*> setting "delayBeats" patchDelayBeats <*> setting "delayFeedback" patchDelayFeedback
         <*> setting "wobbleRate" patchWobbleRate
+        <*> (fromMaybe (patchSynth defaultPatch) <$> optionalWith fields "synth" parseSynthPatch)
 
 parseAutomation :: Value -> Parser Automation
 parseAutomation = strictObject "automation lane" automationKeys $ \fields ->
@@ -420,13 +422,15 @@ scoreSchema = object
   , "optional" .= object
       [ "score" .= ["assets" :: Text], "track" .= drop 5 trackKeys, "asset" .= ["name" :: Text]
       , "pattern" .= filter (`notElem` ["id","length"]) patternKeys, "clip" .= drop 3 clipKeys
-      , "patch" .= patchKeys, "motif" .= motifOptional
+      , "patch" .= patchKeys, "synth" .= synthKeys, "oscillator" .= oscillatorKeys, "motif" .= motifOptional
       ]
   , "instruments" .= map fst instrumentNames
   , "generators" .= ([minBound .. maxBound] :: [GeneratorKind])
   , "transforms" .= ([minBound .. maxBound] :: [TransformKind])
   , "automationParameters" .= ([minBound .. maxBound] :: [AutomationParameter])
   , "patchDefaults" .= patchDefaults
+  , "synthDefaults" .= synthPatchJSON (patchSynth defaultPatch)
+  , "oscillatorShapes" .= (["sine","triangle","saw","pulse"] :: [Text])
   , "motifExample" .= object
       [ "id" .= Id "hook", "length" .= (4 :: Int)
       , "motif" .= object

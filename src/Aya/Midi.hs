@@ -240,12 +240,13 @@ exportMidi compilation = do
 programFor :: Instrument -> Word8
 programFor instrument = case instrument of
   Bass -> 38; Pad -> 89; Bell -> 10; Lead -> 81; Pluck -> 24; Sample -> 24
-  Kick -> 0; Snare -> 0; Hat -> 0; Wobble -> 39
+  Kick -> 0; Snare -> 0; Hat -> 0; Wobble -> 39; Synth -> 81
 
 percussionKey :: Instrument -> Int
 percussionKey instrument = case instrument of
   Kick -> 36; Snare -> 38; Hat -> 42
   Bass -> 36; Pad -> 60; Bell -> 72; Lead -> 72; Pluck -> 60; Sample -> 60; Wobble -> 36
+  Synth -> 60
 
 bytes24 :: Int -> [Word8]
 bytes24 value = map (fromIntegral . (.&.255) . shiftR value) [16,8,0]

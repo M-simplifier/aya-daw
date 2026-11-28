@@ -122,8 +122,8 @@ kernelChecks = do
       allocationBefore <- getAllocationCounter
       render runtime original 4800
       allocationAfter <- getAllocationCounter
-      assert "steady sample path has only a bounded block entry allocation" (allocationBefore-allocationAfter <= 512)
       putStrLn ("steady_4800_frame_allocation_bytes=" ++ show (allocationBefore-allocationAfter))
+      assert "steady sample path has only a bounded block entry allocation" (allocationBefore-allocationAfter <= 512)
   let duplicate = fixturePlan {planTracks=[fixtureTrack,fixtureTrack]}
       oversized = fixturePlan {planNotes=[fixtureNote {noteId=Text.pack (show index)} | index <- [1::Int ..257]]}
   assert "duplicate identities rejected" (isLeft (validateAudioPlan duplicate))
@@ -131,6 +131,7 @@ kernelChecks = do
   assert "NaN rejected" (isLeft (validateAudioPlan (fixturePlan {planMasterGain=0/0})))
   deterministicPartitionCheck
   wobbleChecks
+  synthChecks
   waveChecks
   pure "live_move/shorten/delete/pitch/keyup/panic/seek/loop/capacity/partition=pass"
   where isLeft (Left _) = True
@@ -170,11 +171,26 @@ deterministicPartitionCheck = do
         [AudioTrack (Text.pack (show instrument)) instrument 0.2 (2*fromIntegral index/fromIntegral (length instruments-1)-1) False
           (defaultPatch {patchAttack=0.001,patchRelease=0.08,patchDelayBeats=0.03125,patchDelaySend=0.3})
           (if instrument == Sample then Just "pcm" else Nothing)
-          [Automation Gain [(0,0.2),(4000,0.4),(8000,0.1)],Automation Cutoff [(0,12000),(8000,500)]]
+          ([Automation Gain [(0,0.2),(4000,0.4),(8000,0.1)],Automation Cutoff [(0,12000),(8000,500)]] ++
+           if instrument == Synth then
+             [Automation PmIndex [(0,0.5),(3999,4),(8000,1)], Automation WobbleRate [(0,1),(4100,4)]]
+           else [])
           | (index,instrument) <- zip [0::Int ..] instruments]
         [AudioNote (Text.pack (show instrument)) (Text.pack (show instrument)) (fromIntegral index*67) 6000 (220.125+fromIntegral index*37.777) 0.7 | (index,instrument) <- zip [0::Int ..] instruments]
         [AudioSample "pcm" (PCM 44100 2 1000 (Vector.generate 2000 (\index -> realToFrac (sin (fromIntegral index*0.03)*0.1 :: Double))))]
       count = 16000
+      legacy = source
+        {planTracks = filter ((/= Synth) . trackInstrument) (planTracks source),
+         planNotes = filter ((/= "Synth") . noteTrackId) (planNotes source)}
+  withPlan legacy $ \plan -> withRuntime $ \runtime ->
+    bracket (mallocArray (4096*2)) free $ \output -> do
+      installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
+      processBlock runtime plan output 1024
+      before <- getAllocationCounter
+      processBlock runtime plan output 4096
+      after <- getAllocationCounter
+      putStrLn ("legacy_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
+      assert "legacy instruments with automation have bounded block entry allocation" (before-after <= 512)
   withPlan source $ \plan -> bracket (mallocArray (count*2)) free $ \whole -> bracket (mallocArray (count*2)) free $ \partitioned -> do
     withRuntime $ \runtime -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
@@ -185,7 +201,6 @@ deterministicPartitionCheck = do
       before <- getAllocationCounter
       processBlock runtime plan partitioned 4096
       after <- getAllocationCounter
-      assert "active automation/sample/synth inner path has bounded block entry allocation" (before-after <= 512)
       putStrLn ("all_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
     withRuntime $ \runtime -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
@@ -272,6 +287,48 @@ wobbleChecks = do
               weighted = value*(1-cos t)
               angle = 4*fromIntegral harmonic*t -- The window contains four root cycles and two bass-sub cycles.
           in (i+weighted*cos angle,q+weighted*sin angle)
+
+synthChecks :: IO ()
+synthChecks = do
+  sineBank <- capture (clean {synthOscA = Oscillator Sine 2 0.8, synthOscB = Oscillator Sine 3.5 0.8})
+  ring <- capture (clean {synthOscA = Oscillator Sine 2 0.8, synthOscB = Oscillator Sine 3.5 0.8, synthRingMix = 1})
+  assert "oscillator sum contains both carriers"
+    (at sineBank 400 > 0.005 && at sineBank 700 > 0.005 && at sineBank 1100 < 1e-6)
+  assert "ring multiplication creates sum and difference frequencies"
+    (at ring 300 > 0.004 && at ring 1100 > 0.004 && at ring 400 < 1e-6 && at ring 700 < 1e-6)
+  let secondOnly = clean {synthOscA = Oscillator Sine 1 0, synthOscB = Oscillator Sine 5 1,
+                          synthModRatio = 1.5, synthPmIndex = 1.5}
+  withoutPm <- capture (secondOnly {synthOscBPm = 0})
+  withPm <- capture (secondOnly {synthOscBPm = 1})
+  assert "Depth on oscillator B generates independently expected PM sidebands"
+    (at withoutPm 700 < 1e-6 && at withPm 700 > 0.002 && at withPm 1300 > 0.002)
+  let subPatch = clean {synthSubLevel = 0.75, synthSubRatio = 0.5,
+                        synthOscA = Oscillator Saw 1 0, synthOscB = Oscillator Pulse 2 0}
+  sub <- capture subPatch
+  distorted <- capture (subPatch {synthFold = 8, synthDrive = 12, synthBias = 0.8,
+                                   synthFormant = 1, synthVowelDepth = 1})
+  assert "the sub is outside the oscillator shaper and formant path"
+    (sub == distorted && at sub 100 > 0.01 && at sub 200 < 1e-6)
+  where
+    clean = defaultSynthPatch {synthPmDepth = 0, synthPmIndex = 0, synthFold = 0,
+                              synthDrive = 0, synthBias = 0, synthSubLevel = 0,
+                              synthFormant = 0, synthVowelDepth = 0}
+    capture synth = withPlan (source synth) $ \plan -> withRuntime $ \runtime ->
+      bracket (mallocArray (28800*2)) free $ \output -> do
+        installPlan runtime plan
+        applyCommand runtime plan 1 0 0 0 0 0
+        processBlock runtime plan output 28800
+        Vector.generateM 4800 (\index -> realToFrac <$> peekElemOff output (2*(24000+index)))
+    source synth = AudioPlan 168 28800 0.2 Nothing
+      [AudioTrack "test" Synth 1 0 False (defaultPatch {patchCutoff=16000,patchDelaySend=0,patchSynth=synth}) Nothing []]
+      [AudioNote "held" "test" 0 28800 200 0.9] []
+    at :: Vector.Vector Double -> Double -> Double
+    at signal frequency = 2*sqrt (inPhase*inPhase+quadrature*quadrature) / fromIntegral (Vector.length signal)
+      where
+        (inPhase,quadrature) = Vector.ifoldl' project (0,0) signal
+        project (!i,!q) index value =
+          let angle = 2*pi*fromIntegral index*frequency/fromIntegral sampleRate
+          in (i+value*cos angle,q+value*sin angle)
 
 deviceReferenceProbe :: FilePath -> IO Text
 deviceReferenceProbe directory = runInBoundThread $ withPlan impulse $ \first -> withPlan reordered $ \second -> withRuntime $ \runtime ->

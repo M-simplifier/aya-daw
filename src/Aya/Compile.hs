@@ -144,6 +144,7 @@ validatePatch tempo path patch = concat
   , r "delayBeats" 0.03125 8 (patchDelayBeats patch)
   , r "delayFeedback" 0 0.92 (patchDelayFeedback patch)
   , r "wobbleRate" Audio.wobbleRateMin Audio.wobbleRateMax (patchWobbleRate patch)
+  , concat [r ("synth." <> name) lo hi value | (name,(lo,hi),value) <- Audio.synthPatchRanges (patchSynth patch)]
   , check (patchDelayBeats patch * 60 / tempo > 4) (path <> ".patch.delayBeats") "delay-capacity" "ディレイの実時間は4秒以内にしてください。"
   ] where r name = range (path <> ".patch." <> name)
 
@@ -154,7 +155,7 @@ validateAutomation lengthBeats path automation =
     ++ range path lo hi (pointValue p) | p <- points]
   where parameter = automationParameter automation; points = automationPoints automation
         positions = map pointBeat points
-        (lo,hi) = case parameter of Pan -> (-1,1); Cutoff -> (20,20000); Gain -> (0,2)
+        (lo,hi) = case parameter of Gain -> (0,2); _ -> Audio.parameterRange (audioParameter parameter)
 
 validatePattern :: Pattern -> [DomainError]
 validatePattern patternValue =

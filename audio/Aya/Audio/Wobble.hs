@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 module Aya.Audio.Wobble (wobbleSource) where
 
 -- Shared oscillator phase keeps each band on the note's harmonic series.
@@ -6,9 +7,9 @@ module Aya.Audio.Wobble (wobbleSource) where
 -- sidebands at fixed controls. There is no feedback or hard waveshaping.
 wobbleSource :: (Double -> IO Double) -> Double -> Double -> Double -> Double -> Double -> Double -> IO (Double, Double)
 wobbleSource sine pitch phase motionPhase brightness resonance onset = do
-  fundamental <- sine phase
-  cycleCos <- sine (phase + 0.25)
-  vowelCos <- sine (motionPhase + 0.34 * motionPhase * (1-motionPhase) + 0.25)
+  !fundamental <- sine phase
+  !cycleCos <- sine (phase + 0.25)
+  !vowelCos <- sine (motionPhase + 0.34 * motionPhase * (1-motionPhase) + 0.25)
   let open = 0.5 - 0.5 * vowelCos
       jaw = open*open*(3-2*open)
       tongue = open*(1.72-0.72*open)
@@ -18,9 +19,9 @@ wobbleSource sine pitch phase motionPhase brightness resonance onset = do
       pulseWindow = 1 + (0.87-0.47*resonance)*cycleCos
         + (0.24-0.16*resonance)*(2*cycleCos*cycleCos-1)
       root = (0.25-0.10*brightness)*fundamental
-  lower <- formant sine pitch phase bodyHz 0.25
-  upper <- formant sine pitch phase vowelHz 0.08
-  teeth <- formant sine pitch phase biteHz 0.43
+  !lower <- formant sine pitch phase bodyHz 0.25
+  !upper <- formant sine pitch phase vowelHz 0.08
+  !teeth <- formant sine pitch phase biteHz 0.43
   let throat = (0.24+0.20*resonance)*lower
       vowel = (0.09+0.22*resonance+0.10*brightness)*upper
       bite = brightness*brightness*(0.07+0.10*jaw+0.08*onset)*teeth
@@ -34,7 +35,7 @@ formant sine pitch phase centre offset
   | otherwise = do
       below <- sine (fromIntegral lower*phase + offset)
       above <- sine (fromIntegral (lower+1)*phase + offset)
-      pure (edge * (below+blend*(above-below)))
+      pure $! edge * (below+blend*(above-below))
   where
     -- The lowest sideband is at least the second harmonic, leaving the
     -- fundamental independent of the vowels. Use an upper bound on the

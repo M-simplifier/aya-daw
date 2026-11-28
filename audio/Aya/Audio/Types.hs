@@ -1,7 +1,10 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE OverloadedStrings #-}
 module Aya.Audio.Types
   ( Frame, sampleRate, Instrument(..), Parameter(..), AudioPatch(..), defaultPatch
   , defaultWobbleRate, wobbleRateMin, wobbleRateMax
+  , Waveform(..), Oscillator(..), SynthPatch(..), defaultSynthPatch
+  , synthPatchRanges, parameterRange, supportsParameter
   , AudioTrack(..), AudioNote(..), Automation(..), PCM(..), AudioSample(..)
   , AudioPlan(..), AudioError(..), TransportCommand(..), EngineStatus(..)
   , RenderReport(..), instrumentName, instrumentFromName
@@ -18,10 +21,10 @@ sampleRate :: Int
 sampleRate = 48000
 
 -- Existing ordinals are part of the flat audio plan. Append new instruments.
-data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble
+data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble | Synth
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
-data Parameter = Gain | Pan | Cutoff
+data Parameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
 data AudioPatch = AudioPatch
@@ -34,15 +37,85 @@ data AudioPatch = AudioPatch
   , patchDelayBeats :: !Double
   , patchDelayFeedback :: !Double
   , patchWobbleRate :: !Double -- Cycles per quarter note.
+  , patchSynth :: !SynthPatch
   } deriving stock (Eq, Show)
 
 defaultPatch :: AudioPatch
-defaultPatch = AudioPatch 0.012 0.28 9000 0.12 0.5 0.12 0.75 0.32 defaultWobbleRate
+defaultPatch = AudioPatch 0.012 0.28 9000 0.12 0.5 0.12 0.75 0.32 defaultWobbleRate defaultSynthPatch
 
 defaultWobbleRate, wobbleRateMin, wobbleRateMax :: Double
 defaultWobbleRate = 2
 wobbleRateMin = 0.5
 wobbleRateMax = 4
+
+data Waveform = Sine | Triangle | Saw | Pulse
+  deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
+
+data Oscillator = Oscillator
+  { oscShape :: !Waveform
+  , oscRatio :: !Double
+  , oscLevel :: !Double
+  } deriving stock (Eq, Show)
+
+data SynthPatch = SynthPatch
+  { synthOscA :: !Oscillator
+  , synthOscB :: !Oscillator
+  , synthModRatio :: !Double
+  , synthPmIndex :: !Double -- Radians on oscillator A.
+  , synthPmDepth :: !Double -- Additional radians at the peak of the beat envelope.
+  , synthFold :: !Double
+  , synthDrive :: !Double
+  , synthBias :: !Double
+  , synthSubLevel :: !Double
+  , synthSubRatio :: !Double
+  , synthFormant :: !Double
+  , synthVowel :: !Double
+  , synthVowelDepth :: !Double
+  , synthMotionSkew :: !Double -- Which fraction of the cycle contains its rise.
+  , synthOscBPm :: !Double -- Relative depth and polarity on oscillator B.
+  , synthRingMix :: !Double -- Crossfade between sum and multiplication.
+  } deriving stock (Eq, Show)
+
+defaultSynthPatch :: SynthPatch
+defaultSynthPatch = SynthPatch (Oscillator Saw 1 0.68) (Oscillator Triangle 2 0.32)
+  2 0.55 0.65 0.25 1.1 0 0.22 1 0.34 0.37 0.31 0.42 (-0.37) 0
+
+synthPatchRanges :: SynthPatch -> [(Text, (Double,Double), Double)]
+synthPatchRanges patch =
+  oscillator "oscA." (synthOscA patch) ++ oscillator "oscB." (synthOscB patch) ++
+  [ ("modRatio",(0.25,16),synthModRatio patch)
+  , ("pmIndex",parameterRange PmIndex,synthPmIndex patch)
+  , ("pmDepth",(0,8),synthPmDepth patch)
+  , ("fold",parameterRange Fold,synthFold patch)
+  , ("drive",parameterRange Drive,synthDrive patch)
+  , ("bias",(-1,1),synthBias patch)
+  , ("subLevel",(0,1),synthSubLevel patch)
+  , ("subRatio",(0.25,2),synthSubRatio patch)
+  , ("formant",(0,1),synthFormant patch)
+  , ("vowel",parameterRange Vowel,synthVowel patch)
+  , ("vowelDepth",(-1,1),synthVowelDepth patch)
+  , ("motionSkew",(0.1,0.9),synthMotionSkew patch)
+  , ("oscBPm",(-2,2),synthOscBPm patch)
+  , ("ringMix",(0,1),synthRingMix patch)
+  ]
+  where
+    oscillator prefix osc =
+      [(prefix <> "ratio", (0.25,16), oscRatio osc), (prefix <> "level", (0,1), oscLevel osc)]
+
+parameterRange :: Parameter -> (Double,Double)
+parameterRange parameter = case parameter of
+  Gain -> (0,4)
+  Pan -> (-1,1)
+  Cutoff -> (20,20000)
+  WobbleRate -> (wobbleRateMin,wobbleRateMax)
+  PmIndex -> (0,8)
+  Fold -> (0,8)
+  Drive -> (0,12)
+  Vowel -> (0,1)
+
+supportsParameter :: Instrument -> Parameter -> Bool
+supportsParameter instrument parameter =
+  parameter <= Cutoff || instrument == Synth || (instrument == Wobble && parameter == WobbleRate)
 
 data Automation = Automation
   { automationParameter :: !Parameter

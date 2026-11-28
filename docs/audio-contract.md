@@ -42,16 +42,28 @@ they do not reconstruct past feedback or past noise history. A 128-frame
 transition prevents an instantaneous jump to zero on these resets and panic.
 
 Automation is linear between points, holds the nearest endpoint outside the
-point range, is evaluated every 32 samples, and has a per-sample control slew.
+point range, and is evaluated every 32 samples.
 
 Wobble's rate is measured in cycles per quarter note. Plan serialization
 converts it to `rate * BPM / (60 * 48000)` cycles per frame. Notes and key
 auditions start with zero modulation phase. Reset/chase reconstructs that
-phase from note age and the current plan's rate. A live plan swap retains the
+phase from note age and the integral of the current plan's rate lane.
+A live plan swap retains the
 phase and applies the new rate to its subsequent progression. The three
 moving harmonic bands go through the track cutoff. The fundamental sine
 passes through the amplitude envelope, gain, pan and delay alongside them.
 See [Wobble controls and presets](audio-wobble.md).
+
+Synth voices have separate oscillator and modulation phases, four smoothed
+timbre controls (PM index, fold, drive and vowel), FIR history and filter
+integrators. The wobble rate advances an independent phase. The main
+oscillators and nonlinear processing run at twice the output rate. The
+voice's sub bypasses the main resonance and cutoff. A compatible edit preserves
+these states; a switch into or out of Synth resets its history and uses the
+output transition. The 32-sample rate updates approximate the continuous
+lane integral used to seed chased voices. See [Synth controls and signal
+flow](audio-synth.md).
+
 Track gain, pan and filter coefficient use a 0.004 slew coefficient. Changed
 delay length slews by at most one frame per sample. PCM playback uses linear
 interpolation; its natural root is C4, 261.6255653005986 Hz. Stereo PCM remains

@@ -10,8 +10,8 @@ voiceBytes, voiceId, voiceTrackId, voiceActive, voiceTrackSlot, voiceOrigin,
   voiceReleaseAge, voiceReleaseLevel, voiceSamplePosition,
   voiceSampleInitialized, voiceTargetFrequency, voiceThirdPhase,
   voiceFilterLowR, voiceFilterBandR, voiceEnvelopeLevel, voiceWobblePhase,
-  voiceWobbleTone, voiceWobbleResonance :: Int
-voiceBytes = 200
+  voiceWobbleTone, voiceWobbleResonance, voiceSynth, voiceOnsetFrame :: Int
+voiceBytes = 608
 voiceId = 0
 voiceTrackId = 8
 voiceActive = 16
@@ -38,12 +38,15 @@ voiceEnvelopeLevel = 168
 voiceWobblePhase = 176
 voiceWobbleTone = 184
 voiceWobbleResonance = 192
+voiceSynth = 200
+voiceOnsetFrame = 600
 
 stateBytes, stateTrackId, statePlanIndex, stateActive, stateGain, statePan,
   stateCutoff, stateMixL, stateMixR, stateDelayWrite, stateDelayAge,
   stateFilterG, stateFilterDamping, stateDelayFrames, stateTargetGain,
-  stateTargetPan, stateTargetFilterG :: Int
-stateBytes = 192
+  stateTargetPan, stateTargetFilterG, stateWobbleStep, stateSynthPmIndex,
+  stateSynthFold, stateSynthDrive, stateSynthVowel, stateInstrument, stateSynthChanged :: Int
+stateBytes = 208
 stateTrackId = 0
 statePlanIndex = 8
 stateActive = 12
@@ -54,12 +57,19 @@ stateMixL = 40
 stateMixR = 48
 stateDelayWrite = 56
 stateDelayAge = 60
+stateInstrument = 64
+stateSynthChanged = 68
 stateFilterG = 88
 stateFilterDamping = 96
 stateDelayFrames = 128
 stateTargetGain = 144
 stateTargetPan = 152
 stateTargetFilterG = 160
+stateWobbleStep = 168
+stateSynthPmIndex = 176
+stateSynthFold = 184
+stateSynthDrive = 192
+stateSynthVowel = 200
 
 transportMode, transportFrame, transportNextNote, transportControlTick,
   transportPeakL, transportPeakR, transportOverflows, transportClips,
@@ -81,7 +91,11 @@ transportLastR = 104
 
 flatTrackId, flatInstrument, flatMuted, flatGain, flatPan, flatAttack,
   flatRelease, flatCutoff, flatResonance, flatTone, flatDelaySend,
-  flatDelayFrames, flatSampleIndex, flatDelayFeedback, flatAutomationRanges, flatWobbleStep :: Int
+  flatDelayFrames, flatSampleIndex, flatDelayFeedback, flatAutomationRanges, flatWobbleStep,
+  flatSynthShapeA, flatSynthShapeB, flatSynthRatioA, flatSynthRatioB, flatSynthLevelA,
+  flatSynthLevelB, flatSynthModRatio, flatSynthPmIndex, flatSynthPmDepth, flatSynthFold,
+  flatSynthDrive, flatSynthBias, flatSynthSubLevel, flatSynthSubRatio, flatSynthFormant,
+  flatSynthVowel, flatSynthVowelDepth, flatSynthMotionSkew, flatSynthOscBPm, flatSynthRingMix :: Int
 flatTrackId = 0
 flatInstrument = 8
 flatMuted = 12
@@ -97,7 +111,27 @@ flatDelayFrames = 80
 flatSampleIndex = 84
 flatDelayFeedback = 88
 flatAutomationRanges = 96
-flatWobbleStep = 120
+flatWobbleStep = 160
+flatSynthShapeA = 168
+flatSynthShapeB = 172
+flatSynthRatioA = 176
+flatSynthRatioB = 184
+flatSynthLevelA = 192
+flatSynthLevelB = 200
+flatSynthModRatio = 208
+flatSynthPmIndex = 216
+flatSynthPmDepth = 224
+flatSynthFold = 232
+flatSynthDrive = 240
+flatSynthBias = 248
+flatSynthSubLevel = 256
+flatSynthSubRatio = 264
+flatSynthFormant = 272
+flatSynthVowel = 280
+flatSynthVowelDepth = 288
+flatSynthMotionSkew = 296
+flatSynthOscBPm = 304
+flatSynthRingMix = 312
 
 flatNoteId, flatNoteTrack, flatNoteStart, flatNoteEnd,
   flatNoteFrequency, flatNoteVelocity :: Int
