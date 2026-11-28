@@ -13,6 +13,8 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Text (Text)
 import qualified Data.Text as Text
+import Data.Version (showVersion)
+import qualified Paths_aya as Build
 import Score
 import System.Directory (canonicalizePath, createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs)
@@ -31,6 +33,7 @@ main = do
     [] -> putStr usage
     ["help"] -> putStr usage
     ["--help"] -> putStr usage
+    ["--version"] -> putStrLn (showVersion Build.version)
     ["schema"] -> printJSON stdout scoreSchema
     ["build", input, output] -> run (build input output)
     ["inspect", input] -> run (inspect input)
@@ -43,6 +46,7 @@ main = do
 usage :: String
 usage = unlines
   [ "Aya score tools"
+  , "  aya-score --version                      Show the application version"
   , "  aya-score schema                         Show score v1 fields and an example as JSON"
   , "  aya-score build SCORE.json OUTPUT.aya     Build an editable Aya project"
   , "  aya-score inspect PROJECT.aya            Validate the project and count its notes"

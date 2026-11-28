@@ -22,18 +22,26 @@ Adjust `fold` and `drive` while the contour repeats at the same speed. Then set
 PM index, fold, drive or vowel across the arrangement. Each note starts a new
 cycle. With a held note, changing the rate alters the slope of the current phase.
 
-The score format accepts the same nested synth patch as the editor; omitted
+From the Windows ZIP, open `examples/fold-and-bronze.aya` with Aya’s **開く**
+(Open) button. Press **再生** (Play) to hear the bass, then the bell. The same
+folder contains the recorded `Fold-and-Bronze.wav` and the original
+`synth-patches.score.json`.
+
+The score format accepts the same nested synth patch as the editor. Omitted
 fields use the defaults printed by `aya-score schema`. The following four-bar
 score uses a saw/pulse fold bass followed by a short metallic bell. The bell
 uses two sines with unequal ratios, positive PM on B and ring modulation.
 The bass automates its rate and drive on independent lanes.
 
+From the extracted ZIP, the bundled score command can rebuild it:
+
 ```powershell
-.work\bin\aya-score.exe build examples\synth-patches.score.json Fold-and-Bronze.aya
-.work\bin\aya-score.exe render Fold-and-Bronze.aya Fold-and-Bronze.wav
+.\aya-score.exe build examples\synth-patches.score.json Fold-and-Bronze.aya
+.\aya-score.exe render Fold-and-Bronze.aya Fold-and-Bronze.wav
 ```
 
-Open `Fold-and-Bronze.aya` in Aya to edit the sounds or the score.
+For a source checkout, use `.work\bin\aya-score.exe` after running
+`scripts/build.ps1`.
 
 ## Signal flow and bandwidth
 

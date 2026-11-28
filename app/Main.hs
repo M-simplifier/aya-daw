@@ -27,10 +27,12 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
 import Data.Time.Clock.POSIX (getPOSIXTime)
+import Data.Version (showVersion)
 import Network.HTTP.Types
 import Network.Socket hiding (shutdown)
 import Network.Wai
 import qualified Network.Wai.Handler.Warp as Warp
+import qualified Paths_aya as Build
 import System.Directory
 import System.Environment (getArgs, getExecutablePath)
 import System.FilePath
@@ -50,6 +52,7 @@ main :: IO ()
 main = do
   arguments <- getArgs
   case arguments of
+    ["--version"] -> putStrLn (showVersion Build.version)
     ["--audio-worker",name] -> Audio.runAudioWorker name
     ["--audio-self-test",path] -> Audio.runAudioSelfTest path >>= reportDiagnostic
     ["--audio-device-test",path] -> Audio.runAudioDeviceTest path >>= reportDiagnostic
@@ -58,6 +61,9 @@ main = do
       LBS.writeFile "examples/glass-tides.aya.json" (encode exampleProject)
       LBS.writeFile "examples/empty.aya.json" (encode emptyProject)
     _ -> runServer arguments
+
+applicationVersion :: Text
+applicationVersion = Text.pack (showVersion Build.version)
 
 reportDiagnostic :: Either Audio.AudioError Text -> IO ()
 reportDiagnostic result = case result of
@@ -83,7 +89,7 @@ runServer arguments = withSocketsDo $ do
             settings = Warp.setPort port . Warp.setHost "127.0.0.1" . Warp.setTimeout 120
               . Warp.setGracefulShutdownTimeout (Just 1)
               . Warp.setInstallShutdownHandler (putMVar shutdown) $ Warp.defaultSettings
-        atomicWrite (root </> ".work" </> "endpoint.json") (encode (object ["url" .= Text.decodeUtf8 origin,"version" .= ("0.1.0" :: Text)]))
+        atomicWrite (root </> ".work" </> "endpoint.json") (encode (object ["url" .= Text.decodeUtf8 origin,"version" .= applicationVersion]))
         putStrLn (BSC.unpack origin); hFlush stdout
         Warp.runSettingsSocket settings socketValue (application session)
 
@@ -149,7 +155,7 @@ route session request = case (requestMethod request,pathInfo request) of
       "instruments" .= [object ["id" .= ident,"name" .= name] | (ident,name) <- instrumentNames],
       "synthDefaults" .= synthPatchJSON (patchSynth defaultPatch),
       "synthRanges" .= object [Key.fromText name .= bounds | (name,bounds,_) <- AudioTypes.synthPatchRanges (patchSynth defaultPatch)],
-      "engine" .= statusValue,"version" .= ("0.1.0" :: Text),
+      "engine" .= statusValue,"version" .= applicationVersion,
       "capabilities" .= object ["midi" .= True,"keyboardGate" .= True]]))
   ("GET",["api","example"]) -> pure (json status200 exampleProject)
   ("GET",["api","empty"]) -> pure (json status200 emptyProject)

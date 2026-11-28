@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: aya-audio
-version: 0.1.0.0
+version: 0.2.0
 build-type: Simple
 license: MIT
 license-file: LICENSE
@@ -51,7 +51,7 @@ test-suite audio-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests
   main-is: Main.hs
-  build-depends: base >=4.22 && <4.23, aya-audio ==0.1.0.0,
+  build-depends: base >=4.22 && <4.23, aya-audio ==0.2.0,
     text >=2.1 && <2.2, vector >=0.13 && <0.14
   default-language: GHC2021
   ghc-options: -threaded -rtsopts -with-rtsopts=-N1

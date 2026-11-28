@@ -10,6 +10,10 @@ $ayaRuntime = & (Join-Path $PSScriptRoot 'prepare-release-runtime.ps1') -Root $a
 $ayaBinarySource = if ($Binary) { [System.IO.Path]::GetFullPath($Binary) } else { Join-Path $ayaRoot '.work\release-bin\aya.exe' }
 $ayaBinaryDirectory = Split-Path $ayaBinarySource -Parent
 $ayaBinaries = [ordered]@{'aya.exe'=$ayaBinarySource;'aya-score.exe'=(Join-Path $ayaBinaryDirectory 'aya-score.exe')}
+$ayaPackageVersion = [regex]::Match(
+  (Get-Content -LiteralPath (Join-Path $ayaRoot 'aya.cabal') -Raw -Encoding UTF8),
+  '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$').Groups[1].Value
+if (-not $ayaPackageVersion) { throw 'Aya Cabal version could not be read.' }
 $ayaGmpSource = Join-Path $ayaBinaryDirectory 'libgmp-10.dll'
 if (-not (Test-Path -LiteralPath $ayaGmpSource)) { throw 'Use a -Release build; replaceable GMP DLL is missing beside the executable.' }
 if ((Get-FileHash -LiteralPath $ayaGmpSource -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $ayaRuntime.Dll -Algorithm SHA256).Hash) {
@@ -21,6 +25,10 @@ foreach ($ayaName in $ayaBinaries.Keys) {
   $ayaAuditText = & python (Join-Path $PSScriptRoot 'audit-pe.py') $ayaBinaries[$ayaName] --nm $ayaTools.Nm
   if ($LASTEXITCODE -ne 0) { throw "$ayaName did not pass replaceable-GMP auditing." }
   $ayaAudits[$ayaName] = ($ayaAuditText -join "`n") | ConvertFrom-Json
+}
+$ayaScoreVersion = & ($ayaBinaries['aya-score.exe']) --version
+if ($LASTEXITCODE -ne 0 -or $ayaScoreVersion -cne $ayaPackageVersion) {
+  throw 'The score executable must be rebuilt for the current Aya version.'
 }
 $ayaStage = Join-Path $ayaRoot 'dist\Aya'
 if ((Test-Path -LiteralPath (Join-Path $ayaStage '.work')) -or (Test-Path -LiteralPath (Join-Path $ayaStage 'node_modules'))) {
@@ -36,7 +44,7 @@ if (Test-Path -LiteralPath $ayaStage) {
   Remove-Item -LiteralPath $ayaResolved -Recurse -Force
 }
 New-Item -ItemType Directory -Path $ayaStage -Force | Out-Null
-foreach ($ayaFolder in @('web','examples','scripts','docs','licenses','third-party\sources')) { New-Item -ItemType Directory -Path (Join-Path $ayaStage $ayaFolder) -Force | Out-Null }
+foreach ($ayaFolder in @('web','examples','scripts','docs','docs\releases','licenses','third-party\sources')) { New-Item -ItemType Directory -Path (Join-Path $ayaStage $ayaFolder) -Force | Out-Null }
 foreach ($ayaName in $ayaBinaries.Keys) { Copy-Item -LiteralPath $ayaBinaries[$ayaName] -Destination (Join-Path $ayaStage $ayaName) -Force }
 Copy-Item -LiteralPath $ayaGmpSource -Destination $ayaStage -Force
 foreach ($ayaName in @('Launch.cmd','Close.cmd','README.md','README.ja.md','LICENSE','THIRD-PARTY.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot $ayaName) -Destination $ayaStage -Force }
@@ -50,6 +58,7 @@ foreach ($ayaName in @('launch.ps1','stop.ps1')) { Copy-Item -LiteralPath (Join-
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'audio-*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
 Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'developer-guide.*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
 foreach ($ayaName in @('INTERFACES.md','score-cli.md','motif-score.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\$ayaName") -Destination (Join-Path $ayaStage 'docs') -Force }
+Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\releases\v$ayaPackageVersion.md") -Destination (Join-Path $ayaStage 'docs\releases') -Force
 foreach ($ayaName in @('runtime-lock.json','GMP-REPLACEMENT.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot ('third-party\'+$ayaName)) -Destination (Join-Path $ayaStage 'third-party') -Force }
 Copy-Item -LiteralPath $ayaRuntime.Source -Destination (Join-Path $ayaStage 'third-party\sources') -Force
 $ayaPending = [System.Collections.Generic.Queue[string]]::new()
@@ -86,16 +95,30 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
   }
 }
 $ayaAudit = $ayaAudits['aya.exe']
-$ayaBuildInfo = [ordered]@{version='0.1.0';packageVersion='0.1.0.0';source='https://github.com/M-simplifier/aya-daw';commit=([string]$ayaCommit).Trim();sourceModified=$ayaSourceModified;compiler=(& $ayaTools.Ghc --numeric-version).Trim();binaryAudit=$ayaAudit;scoreBinaryAudit=$ayaAudits['aya-score.exe'];gmp=$ayaRuntime.Lock.gmp}
+$ayaBuildInfo = [ordered]@{version=$ayaPackageVersion;packageVersion=$ayaPackageVersion;source='https://github.com/M-simplifier/aya-daw';commit=([string]$ayaCommit).Trim();sourceModified=$ayaSourceModified;compiler=(& $ayaTools.Ghc --numeric-version).Trim();binaryAudit=$ayaAudit;scoreBinaryAudit=$ayaAudits['aya-score.exe'];gmp=$ayaRuntime.Lock.gmp}
 [System.IO.File]::WriteAllText((Join-Path $ayaStage 'BUILD-INFO.json'),($ayaBuildInfo | ConvertTo-Json -Depth 8),[System.Text.UTF8Encoding]::new($false))
+$ayaPackagedScore = Join-Path $ayaStage 'aya-score.exe'
+$ayaDemoScore = Join-Path $ayaStage 'examples\synth-patches.score.json'
+$ayaDemoProject = Join-Path $ayaStage 'examples\fold-and-bronze.aya'
+$ayaDemoWave = Join-Path $ayaStage 'examples\Fold-and-Bronze.wav'
+$ayaDemoBuild = & $ayaPackagedScore build $ayaDemoScore $ayaDemoProject
+if ($LASTEXITCODE -ne 0) { throw "Could not build the synth example: $ayaDemoBuild" }
+$ayaDemoResult = & $ayaPackagedScore render $ayaDemoProject $ayaDemoWave
+if ($LASTEXITCODE -ne 0) { throw "Could not render the synth example: $ayaDemoResult" }
+$ayaDemoReport = $ayaDemoResult | ConvertFrom-Json
+if ($ayaDemoReport.clippedSamples -ne 0 -or $ayaDemoReport.peak -le 0) { throw 'The example render clipped or was silent.' }
 $ayaZip = Join-Path $ayaRoot 'dist\Aya-Windows-x64.zip'
 Compress-Archive -LiteralPath $ayaStage -DestinationPath $ayaZip -Force
 $ayaReleaseWave = Join-Path $ayaRoot 'dist\Glass-Tides.wav'
 $ayaReleaseProject = Join-Path $ayaRoot 'dist\glass-tides.aya.json'
+$ayaReleaseDemoWave = Join-Path $ayaRoot 'dist\Fold-and-Bronze.wav'
+$ayaReleaseDemoProject = Join-Path $ayaRoot 'dist\fold-and-bronze.aya'
 Copy-Item -LiteralPath (Join-Path $ayaRoot 'site\assets\glass-tides.wav') -Destination $ayaReleaseWave -Force
 Copy-Item -LiteralPath (Join-Path $ayaRoot 'examples\glass-tides.aya.json') -Destination $ayaReleaseProject -Force
+Copy-Item -LiteralPath $ayaDemoWave -Destination $ayaReleaseDemoWave -Force
+Copy-Item -LiteralPath $ayaDemoProject -Destination $ayaReleaseDemoProject -Force
 $ayaChecksums = @()
-foreach ($ayaAsset in @($ayaZip,$ayaReleaseWave,$ayaReleaseProject)) {
+foreach ($ayaAsset in @($ayaZip,$ayaReleaseWave,$ayaReleaseProject,$ayaReleaseDemoWave,$ayaReleaseDemoProject)) {
   $ayaChecksums += ((Get-FileHash -LiteralPath $ayaAsset -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+(Split-Path $ayaAsset -Leaf))
 }
 [System.IO.File]::WriteAllText((Join-Path $ayaRoot 'dist\SHA256SUMS.txt'),($ayaChecksums -join "`n")+"`n",[System.Text.UTF8Encoding]::new($false))

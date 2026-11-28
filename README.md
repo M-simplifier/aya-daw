@@ -15,8 +15,8 @@ then export a stereo mix or individual track stems.
 
 ## Start making music
 
-The latest Windows ZIP is v0.1.0. For `aya-score`, the tempo-synced growl
-and the programmable synth, [build the current source](#build-and-contribute).
+Aya v0.2.0 includes the programmable synth, tempo-synced growl and
+`aya-score.exe` in its Windows ZIP. [Release notes](docs/releases/v0.2.0.md).
 
 1. Extract the Windows ZIP into a writable folder and double-click **Launch.cmd**.
    Aya opens its browser editor and a separate native audio worker. No Haskell
@@ -24,6 +24,7 @@ and the programmable synth, [build the current source](#build-and-contribute).
 2. Start with **Glass Tides**, the included original 40-bar, 19-EDO composition,
    or choose **新規** for a blank project. The current app interface is Japanese;
    the website and developer documentation are available in English and Japanese.
+   Use **開く** to try `examples/fold-and-bronze.aya`, the four-bar synth demo.
 3. Add tracks and patterns. Draw individual notes, or use **規則で作る** to generate
    them. Transpose, rotate, reverse, stretch, invert or filter notes by seeded
    probability. **音符に確定** materializes the result for direct editing.
@@ -70,7 +71,7 @@ warning. Export uses per-note channels and pitch bend for microtones, requires
 a receiver that supports the declared bend range, and supports 15 simultaneous
 melodic voices. Instrument sounds, effects, automation and samples belong in
 WAV/stems. External MIDI hardware, VST hosting and multitempo editing are not
-implemented in v0.1.0.
+implemented.
 
 ## Build and contribute
 

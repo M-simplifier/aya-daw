@@ -1,6 +1,6 @@
 # Local editor API v1
 
-This is the JSON boundary used by Aya v0.1.0. Browser controls express edits;
+This is Aya's version 1 project JSON boundary. Browser controls express edits;
 Haskell owns generation, transformation, validation and resolved notes. A separate
 native GHC process computes realtime and offline samples. The browser has no
 Web Audio synthesis fallback. Preserve schema compatibility when changing it.

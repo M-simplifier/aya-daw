@@ -6,12 +6,21 @@ import {createHash} from 'node:crypto';
 import {renderSHA256,projectSHA256,verifyOriginalRender,verifyOriginalProject} from './scripts/media.mjs';
 
 const root=path.dirname(fileURLToPath(import.meta.url)),repo=path.resolve(root,'..');
+const cabal=await readFile(path.join(repo,'aya.cabal'),'utf8');
+const version=cabal.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$/m)?.[1];
+assert.ok(version,'Aya version missing from aya.cabal');
+const demoAssets=`https://github.com/M-simplifier/aya-daw/releases/download/v${version}`;
 const publicBase=new URL('https://m-simplifier.github.io/aya-daw/');
 const routes=[{file:'index.html',url:'',lang:'ja',developer:false},{file:'en/index.html',url:'en/',lang:'en',developer:false},{file:'developers/index.html',url:'developers/',lang:'ja',developer:true},{file:'en/developers/index.html',url:'en/developers/',lang:'en',developer:true}];
 const read=relative=>readFile(path.join(root,relative),'utf8');
 const htmlCache=new Map();
 const unescape=text=>text.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'");
 const attr=(tag,name)=>unescape(tag.match(new RegExp(`\\b${name}=["']([^"']*)["']`,'i'))?.[1]??'');
+function checkRelease(html) {
+ assert.ok(html.includes(`"softwareVersion":"${version}"`), 'Current release version missing');
+ assert.ok(html.includes(`href="${demoAssets}/fold-and-bronze.aya"`), 'Editable synth example link missing');
+ assert.ok(html.includes(`href="${demoAssets}/Fold-and-Bronze.wav"`), 'Synth audio link missing');
+}
 async function localTarget(url){
  assert.equal(url.origin,publicBase.origin);
  assert.ok(url.pathname.startsWith(publicBase.pathname),`Path escaped Pages base: ${url.href}`);
@@ -59,6 +68,7 @@ for(const route of routes){
   assert.ok((html.match(/<pre><code>/g)??[]).length>=4,`${route.file}: source excerpts or diagram description missing`);
   assert.match(html,route.lang==='ja'?/共有メモリーでの計画交換を含む負荷試験は、表の別の試験です/:/shared-memory exchange protocol is exercised by the separate load test/);
  }else{
+  checkRelease(html);
   assert.equal((html.match(/data-study-phase=/g)??[]).length,3);
   assert.match(html,/<audio[^>]+preload="none"/);
   assert.match(html,/href="https:\/\/github.com\/M-simplifier\/aya-daw\/releases\/latest\/download\/Aya-Windows-x64.zip"/);
@@ -85,7 +95,7 @@ assert.match(await read('sitemap.xml'),/en\/developers\//);
 const urlIndex=process.argv.indexOf('--url');
 if(urlIndex!==-1){
  const base=new URL(process.argv[urlIndex+1]);
- for(const route of routes){const response=await fetch(new URL(route.url,base));assert.equal(response.status,200);const body=await response.text();assert.match(body,new RegExp(`<html lang="${route.lang}">`));}
+ for(const route of routes){const response=await fetch(new URL(route.url,base));assert.equal(response.status,200);const body=await response.text();assert.match(body,new RegExp(`<html lang="${route.lang}">`));if(!route.developer)checkRelease(body);}
  const response=await fetch(new URL('assets/glass-tides.wav',base),{headers:{Range:'bytes=0-43'}});assert.equal(response.status,206);assert.match(response.headers.get('content-type'),/audio\/wav/);assert.equal((await response.arrayBuffer()).byteLength,44);
  const json=await fetch(new URL('assets/glass-tides.aya.json',base));assert.equal(json.status,200);assert.equal((await json.json()).name,project.name);
  console.log('HTTP:4routes+audio-range+project-download passed.');
