@@ -7,7 +7,8 @@ import Aya.Project (DomainError(..), problem)
 import qualified Aya.Plugin.Clap.Native as Native
 import Aya.Plugin.Clap.Native (PluginIO, fileIO)
 import qualified Aya.Plugin.Clap.Wave as Wave
-import Control.Exception (onException)
+import Control.Concurrent (forkFinally, newEmptyMVar, putMVar, readMVar)
+import Control.Exception (onException, throwIO)
 import Control.Monad (unless, void, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (runExceptT, throwE)
@@ -223,15 +224,18 @@ runWorker request directory = do
           , std_in = NoStream, std_out = NoStream, std_err = NoStream
           }
     withCreateProcess command $ \_ _ _ child -> do
+      -- A Win32 job wait can block in native code. Time the MVar wait,
+      -- so the supervisor can terminate the job without interrupting that call.
+      exited <- newEmptyMVar
+      void (forkFinally (waitForProcess child) (putMVar exited))
       let stop = do
             terminateProcess child
-            void (timeout 5000000 (waitForProcess child))
-      status <- timeout (timeoutSeconds (options request) * 1000000) (waitForProcess child)
+            void (timeout 5000000 (readMVar exited))
+      status <- timeout (timeoutSeconds (options request) * 1000000) (readMVar exited)
         `onException` stop
       case status of
-        Nothing -> stop
-        Just _ -> pure ()
-      pure status
+        Nothing -> stop >> pure Nothing
+        Just result -> Just <$> either throwIO pure result
   case outcome of
     Nothing -> throwE (problem "clap.worker" "timeout" "The isolated plugin worker exceeded its time limit.")
     Just (ExitFailure status) -> throwE $ problem "clap.worker" "worker-exit"

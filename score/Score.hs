@@ -418,7 +418,8 @@ scoreSchema :: Value
 scoreSchema = object
   [ "version" .= (1 :: Int)
   , "commands" .= (["build SCORE.json OUTPUT.aya","inspect PROJECT.aya","render PROJECT.aya OUTPUT.wav",
-                    "contour INPUT.json","capabilities","schema edit","schema export","schema perform","schema master"] :: [Text])
+                    "contour INPUT.json","capabilities","schema edit","schema export","schema perform","schema master",
+                    "schema conductor","schema mixer"] :: [Text])
   , "conductorExample" .= object
       [ "anchors" .= [object ["beat" .= (2 :: Int), "seconds" .= (1.2 :: Double)]]
       , "markers" .= [object ["name" .= ("Up" :: Text), "beat" .= (2 :: Int)]] ]

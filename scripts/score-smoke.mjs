@@ -268,6 +268,36 @@ try {
   assert.deepEqual(Buffer.from(project.assets[0].data, 'base64'), sourceWave);
   assert.deepEqual(run(['inspect', output], scratch), built);
 
+  // Realistic settings-only round trip. The agent never has to reproduce
+  // project notes, generator IDs or the bytes of an embedded sample.
+  const mixerGuide = run(['schema','mixer'], scratch);
+  assert.equal(new Set(mixerGuide.processorDefaults.map(p => p.type)).size,11);
+  assert.ok(mixerGuide.processorDefaults.every(p => !p.error && p.bypass === false));
+  const untouched = run(['mixer',output], scratch);
+  assert.deepEqual(untouched,{tracks:[],buses:[],master:[]});
+  const mix = {...mixerGuide.example,tracks:[{id:'sample-track',sends:[{to:'room'}]}],
+    buses:[{id:'room',inserts:[{type:'reverb',mix:1,decay:.9}]}]};
+  await writeScore('mix.json',mix);
+  const mixed = run(['mixer',output,'mix.json','mix.aya'],scratch);
+  assert.deepEqual(mixed.buses,['room']);
+  assert.equal(run(['mixer','mix.aya'],scratch).buses[0].inserts[0].decay,.9);
+  const cue = run(['schema','conductor'],scratch).example;
+  await writeScore('clock.json',cue);
+  const retimed = run(['conductor','mix.aya','clock.json','timed.aya'],scratch);
+  assert.equal(retimed.markers.find(m=>m.name==='Cut').frame,57600);
+  const timed = JSON.parse(await fs.readFile(path.join(scratch,'timed.aya'))).project;
+  assert.deepEqual(run(['conductor','timed.aya'],scratch),timed.conductor);
+  assert.deepEqual(run(['mixer','timed.aya'],scratch),timed.mixer);
+  assert.deepEqual({...project,conductor:timed.conductor,mixer:timed.mixer},timed);
+  const knownGood = await fs.readFile(path.join(scratch,'timed.aya'));
+  await writeScore('cycle.json',{buses:[{id:'room',output:'room'}]});
+  run(['mixer',output,'cycle.json','timed.aya'],scratch,1);
+  await writeScore('clock.json',{anchors:[{beat:1,seconds:0}]});
+  run(['conductor',output,'clock.json','timed.aya'],scratch,1);
+  run(['mixer',output,'mix.json',output],scratch,1);
+  assert.deepEqual(await fs.readFile(path.join(scratch,'timed.aya')),knownGood);
+  assert.deepEqual(await fs.readFile(path.join(scratch,output)),saved);
+
   run(['build', input, output], scratch);
   assert.deepEqual(await fs.readFile(path.join(scratch, output)), saved);
   await fs.writeFile(path.join(scratch, 'bare.aya.json'), JSON.stringify(project));

@@ -87,7 +87,7 @@ streamAudio original start end targets consume =
         emit start
   where
     admit = do
-      prepared <- preparePlan (original {planLoop=Nothing})
+      prepared <- prepareOfflinePlan original
       unless (start >= 0 && start < end && end <= renderLength original)
         (Left (AudioError "Render range must be nonempty and inside the song plus its tail"))
       output <- select prepared targets

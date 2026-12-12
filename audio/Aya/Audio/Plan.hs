@@ -1,7 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Audio.Plan
-  ( PreparedPlan, preparePlan, validateAudioPlan, writePlan, checkFlatPlan
+  ( PreparedPlan, preparePlan, prepareOfflinePlan, validateAudioPlan, writePlan, checkFlatPlan
   , stableId, maxTracks, maxNotes, maxVoices, maxSongVoices, delayCapacity
   , trackStride, noteStride, sampleStride, planHeaderBytes, noteAt, trackAt
   , planTailFrames, preparedSource, preparedBytes, lookupNote, automationValue, automationIntegral
@@ -107,6 +107,13 @@ uniqueIds kind ids = do
 
 validateAudioPlan :: AudioPlan -> Either AudioError ()
 validateAudioPlan = fmap (const ()) . preparePlan
+
+-- Keep admission identical to playback. Only the accepted plan may have
+-- transport looping disabled for a linear bounce.
+prepareOfflinePlan :: AudioPlan -> Either AudioError PreparedPlan
+prepareOfflinePlan source = do
+  prepared <- preparePlan source
+  pure prepared {preparedSourceValue=source {planLoop=Nothing}}
 
 preparePlan :: AudioPlan -> Either AudioError PreparedPlan
 preparePlan source = do

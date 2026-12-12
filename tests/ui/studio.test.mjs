@@ -1,12 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blankProject,makeTrack,makePattern,makeClip,detachClip,duplicateClip} from '../../web/model.js';
+import {blankProject,makeTrack,makePattern,makeClip,detachClip,duplicateClip,adjustVelocity} from '../../web/model.js';
 import {exampleProposal,parseProposal,selectedScope,auditionLoop,handoff} from '../../web/collab.js';
 import {timeline,clockLabel,changePoint,decimal} from '../../web/conductor.js';
 import {selectRange,readExport,color} from '../../web/studio.js';
 import {availableAutomation,presetPatch} from '../../web/instruments.js';
 
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-8,`${a} vs ${b}`);
+test('velocity drag changes selected notes together and preserves the original',()=>{
+  const project=blankProject(),pattern=makePattern();
+  pattern.notes=[{id:'a',velocity:.7},{id:'b',velocity:.92},{id:'c',velocity:.4}];
+  project.patterns=[pattern];
+  const changed=adjustVelocity(project,pattern.id,['a','b'],.2);
+  assert.deepEqual(changed.patterns[0].notes.map(n=>n.velocity),[.9,1,.4]);
+  assert.equal(pattern.notes[0].velocity,.7);
+  pattern.generator={kind:'euclid'};
+  assert.equal(adjustVelocity(project,pattern.id,['c'],.2),project);
+});
+
 test('tempo map preserves the ratio inside a warp, then resumes the nominal pace',()=>{
   const p = {tempo:120, conductor:{
     tempos:[{beat:4,bpm:60},{beat:8,bpm:180}],

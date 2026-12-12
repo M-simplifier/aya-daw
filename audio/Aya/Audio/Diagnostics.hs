@@ -283,6 +283,9 @@ streamChecks = do
          (0,1,[TrackStem "missing"]),(0,1,[BusStem "missing"])] $ \(start,end,outputs) -> do
     result <- streamAudio stopped start end outputs (\_ _ -> fail "invalid stream reached sink")
     assert "invalid range or stem rejected before callback" (case result of Left _ -> True; _ -> False)
+  invalid <- streamAudio (source {planLoop=Just (90,32)}) 0 100 [Master]
+              (\_ _ -> fail "invalid plan reached sink")
+  assert "offline admission checks loops before disabling them" (case invalid of Left _ -> True; _ -> False)
   withPlan (source {planLoop=Nothing}) $ \plan -> withRuntime $ \runtime ->
     bracket (mallocArray 24000) free $ \buffer -> bracket (mallocBytes Native.headerBytes) free $ \page -> do
       installPlan runtime plan

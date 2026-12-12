@@ -8,6 +8,7 @@ import qualified Aya.Conductor as Clock
 import qualified Aya.Edit as Edit
 import Aya.EnginePlan (assetFromWave)
 import qualified Aya.Export as Export
+import qualified Aya.Mix as Mix
 import qualified Aya.Performance as Performance
 import qualified Aya.Plugin.Clap as Clap
 import Aya.Project
@@ -16,6 +17,7 @@ import Control.Monad (when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
 import Data.Aeson (FromJSON, Value, eitherDecodeStrict', encode, object, toJSON, (.=))
+import Data.Aeson.Types (parseEither)
 import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
@@ -50,6 +52,16 @@ main = do
     ["capabilities"] -> printJSON stdout capabilities
     ["build", input, output] -> run (build input output)
     ["inspect", input] -> run (inspect input)
+    ["mixer", input] -> run (Mix.mixerJSON . projectMixer . compiledProject . fst <$> loadProject input)
+    ["conductor", input] -> run (toJSON . projectConductor . compiledProject . fst <$> loadProject input)
+    ["mixer", input, path, output] -> run $ reviseSection input path output $ do
+      value <- readJSON "mixer" mebibyte path
+      case parseEither Mix.parseMixer value of
+        Left msg -> throwE (problem "mixer" "parse" (Text.pack msg))
+        Right mixer -> pure (\p -> p { projectMixer = mixer })
+    ["conductor", input, path, output] -> run $ reviseSection input path output $ do
+      conductor <- readJSON "conductor" (4 * mebibyte) path
+      pure (\p -> p { projectConductor = conductor })
     ["render", input, output] -> run (render input output)
     ["contour", input] -> run (contour input)
     ["query", input, scope] -> run (query input scope)
@@ -79,7 +91,9 @@ usage = unlines
   , "  aya-score contour INPUT.json              Choose a melody from per-note pitch candidates"
   , ""
   , "  aya-score capabilities                    List tools and units as JSON"
-  , "  aya-score schema score|edit|perform|export|master"
+  , "  aya-score schema score|mixer|conductor|edit|perform|export|master"
+  , "  aya-score mixer PROJECT.aya [MIXER.json OUT.aya]"
+  , "  aya-score conductor PROJECT.aya [CONDUCTOR.json OUT.aya]"
   , "  aya-score query PROJECT.aya SCOPE.json"
   , "  aya-score propose PROJECT.aya EDIT.json"
   , "  aya-score preview PROJECT.aya EDIT.json EXPORT.json NEW_DIR"
@@ -97,6 +111,7 @@ usage = unlines
 schemas :: [(String,Value)]
 schemas =
   [ ("score",scoreSchema), ("edit",Edit.editSchema), ("perform",Performance.performSchema)
+  , ("mixer", Mix.mixerSchema), ("conductor", Clock.conductorSchema)
   , ("export",Export.exportSchema), ("master",Analysis.masterRequestSchema) ]
 
 capabilities :: Value
@@ -124,6 +139,17 @@ build input output = do
 saveProject :: FilePath -> Compilation -> CommandIO ()
 saveProject output compilation = withOutput output $ \staged ->
   fileIO "output" (LBS.writeFile staged (encode (ProjectFile (compiledProject compilation))))
+
+-- Read the entire source locally. Only the selected section crosses the
+-- command boundary. Validate all dependent timings/routes before publishing.
+reviseSection :: FilePath -> FilePath -> FilePath -> CommandIO (Project -> Project) -> CommandIO Value
+reviseSection input path output replacement = do
+  ensureDistinct output [input,path]
+  source <- readProject input
+  change <- replacement
+  (compilation,plan) <- liftValidation (Session.prepare (change source))
+  saveProject output compilation
+  pure (projectSummary output compilation plan)
 
 inspect :: FilePath -> CommandIO Value
 inspect input = do

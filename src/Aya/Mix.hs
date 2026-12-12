@@ -1,12 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 -- | Explicit project codec. The signal package deliberately has no Aeson
 -- dependency and its types need no orphan instances here.
-module Aya.Mix (module Aya.Audio.Mix, mixerJSON, parseMixer) where
+module Aya.Mix (module Aya.Audio.Mix, mixerJSON, mixerSchema, parseMixer) where
 
 import Aya.Audio.Mix
 import Data.Aeson (FromJSON, Key, Object, Value(Null), object, withArray, withObject, (.:), (.:!), (.!=), (.=))
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (JSONPathElement(..), Pair, Parser, (<?>))
+import Data.Aeson.Types (JSONPathElement(..), Pair, Parser, (<?>), parseEither)
 import Data.Text (Text)
 import qualified Data.Vector as Vector
 
@@ -86,6 +86,28 @@ parseInsert = withObject "insert" $ \o -> do
     "limiter" -> allow ["ceilingDb","releaseMs"] >> Limiter <$> readWith "ceilingDb" (-1) <*> readWith "releaseMs" 80
     _ -> fail ("Unknown mixer processor " ++ show kind)
   Insert <$> o .:! "id" <*> o .:! "bypass" .!= False <*> pure effect
+
+-- Route the catalogue through the same codec as projects. Each example
+-- carries every numeric control and its actual default, including wet mix.
+mixerSchema :: Value
+mixerSchema = object
+  [ "usage" .= ("mixer PROJECT.aya [MIXER.json OUT.aya]" :: Text)
+  , "write" .= ("Replace the mixer section. Omitted lists reset to empty. Use track IDs from inspect. {} restores direct sum." :: Text)
+  , "limits" .= object ["tracks" .= maxMixTracks, "buses" .= maxMixBuses,
+      "sends" .= maxSends, "inserts" .= maxInserts, "spatial" .= maxSpatial]
+  , "routing" .= ("Tracks feed buses or master. Bus outputs, sends and sidechains must form an acyclic graph. Add an optional key source ID to compressor or dynamicEq." :: Text)
+  , "strip" .= stripJSON (defaultStrip "track-id")
+  , "send" .= object ["to" .= ("bus-id" :: Text), "pre" .= False, "gain" .= (0.25 :: Double)]
+  , "processorDefaults" .= map template types
+  , "example" .= mixerJSON (defaultMixer { mixMaster = [Insert Nothing False (Limiter (-1) 80)] })
+  ]
+  where
+    types :: [Text]
+    types = ["highpass","lowpass","eq","lowShelf","highShelf","compressor","dynamicEq",
+             "reverb","delay","saturator","limiter"]
+    template name = case parseEither parseInsert (object ["type" .= name]) of
+      Right item -> insertJSON item
+      Left message -> object ["type" .= name, "error" .= message]
 
 mixerJSON :: Mixer -> Value
 mixerJSON m = object ["tracks" .= map stripJSON (mixTracks m)

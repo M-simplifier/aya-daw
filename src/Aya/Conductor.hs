@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Conductor
   ( Conductor(..), TempoChange(..), SyncPoint(..), Marker(..), MarkerPosition(..)
-  , emptyConductor, parseTimeRational, timeRationalJSON
+  , emptyConductor, conductorSchema, parseTimeRational, timeRationalJSON
   , ConductorError, conductorErrorPath, conductorErrorCode, conductorErrorMessage
   , Timeline, TimelineSegment(..), ResolvedMarker(..), compileConductor
   , timelineSegments, timelineTempos, timelineFrameTempos, timelineMarkers, resolvedMarkerFrame
@@ -49,6 +49,18 @@ data MarkerPosition = MarkerBeat !Rational | MarkerSeconds !Rational
 
 emptyConductor :: Conductor
 emptyConductor = Conductor [] [] []
+
+conductorSchema :: Value
+conductorSchema = object
+  [ "usage" .= ("conductor PROJECT.aya [CONDUCTOR.json OUT.aya]" :: Text)
+  , "write" .= ("Replace conductor only. Omitted lists reset to empty. Project tempo is the initial BPM." :: Text)
+  , "units" .= ("Quarter notes from zero and elapsed seconds. Use decimal values or rational strings." :: Text)
+  , "timing" .= ("Anchors fix beat to seconds in increasing order. Each marker uses beat or seconds. Effective BPM must stay within 20..400." :: Text)
+  , "maxRowsPerList" .= (4096 :: Int)
+  , "empty" .= emptyConductor
+  , "example" .= Conductor [TempoChange 4 90] [SyncPoint 2 (6%5)]
+      [Marker "Cut" (MarkerSeconds (6%5)), Marker "Answer" (MarkerBeat (13%3))]
+  ]
 
 instance ToJSON Conductor where
   toJSON c = object

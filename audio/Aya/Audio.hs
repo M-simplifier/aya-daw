@@ -29,6 +29,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as TextEncoding
+import Data.Text.Encoding.Error (lenientDecode)
 import Data.Word
 import Foreign (Ptr, nullPtr, alloca, peek, plusPtr, pokeByteOff, peekByteOff, fillBytes, copyBytes, castPtr, free, mallocArray, mallocBytes, peekArray)
 import Foreign.C
@@ -216,13 +217,15 @@ emptyStatus :: EngineStatus
 emptyStatus = EngineStatus False False 0 sampleRate 0 0 0 0 0 0 0 0 0 "Audio engine is closed" [] []
 
 readMessage :: Ptr Word8 -> IO Text
-readMessage shared = Text.pack <$> peekCString (castPtr (shared `plusPtr` sharedMessage))
+readMessage shared = TextEncoding.decodeUtf8With lenientDecode <$>
+  ByteString.packCString (castPtr (shared `plusPtr` sharedMessage))
 
 writeMessage :: Ptr Word8 -> String -> IO ()
 writeMessage shared message = do
   fillBytes (shared `plusPtr` sharedMessage) 0 sharedMessageBytes
-  withCStringLen (take (sharedMessageBytes-1) message) $ \(bytes,count) ->
-    copyBytes (shared `plusPtr` sharedMessage) bytes (min count (sharedMessageBytes-1))
+  let encoded = TextEncoding.encodeUtf8 (Text.pack (take (sharedMessageBytes-1) message))
+  ByteString.useAsCStringLen (ByteString.take (sharedMessageBytes-1) encoded) $ \(bytes,count) ->
+    copyBytes (shared `plusPtr` sharedMessage) bytes count
 
 runAudioWorker :: String -> IO ()
 runAudioWorker name = runInBoundThread $ withCString name Native.mapOpen >>= \mapHandle ->
@@ -329,10 +332,10 @@ publishStatus base runtime device processed late maximumTime duration now = do
 
 renderWav :: FilePath -> AudioPlan -> Maybe Text -> IO (Either AudioError RenderReport)
 renderWav outputPath original stem = catchAudio $ do
-  let source = original { planLoop=Nothing, planTracks=map selectTrack (planTracks original) }
+  let source = original { planTracks=map selectTrack (planTracks original) }
       selectTrack track = track {trackMuted=trackMuted track || maybe False (/= trackId track) stem}
-      total = planLengthFrames source + planTailFrames source
-  case preparePlan source of
+      total = renderLength source
+  case prepareOfflinePlan source of
     Left failure -> pure (Left failure)
     Right prepared
       | maybe False (\identity -> all ((/=identity) . trackId) (planTracks original)) stem -> pure (Left (audioFailure "Stem track does not exist"))
