@@ -1,103 +1,182 @@
-import assert from 'node:assert/strict';
-import {readFile,readdir,stat} from 'node:fs/promises';
+import { strict as assert } from 'node:assert';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {createHash} from 'node:crypto';
-import {renderSHA256,projectSHA256,verifyOriginalRender,verifyOriginalProject} from './scripts/media.mjs';
+import { pages } from './scripts/build-pages.mjs';
+import { site, repo, assets, version, sample, read, hash, assetHash, checkMp3, json } from './scripts/media.mjs';
+import { choices, circuit, study, firstVoice } from './scripts/music.mjs';
 
-const root=path.dirname(fileURLToPath(import.meta.url)),repo=path.resolve(root,'..');
-const cabal=await readFile(path.join(repo,'aya.cabal'),'utf8');
-const version=cabal.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$/m)?.[1];
-assert.ok(version,'Aya version missing from aya.cabal');
-const demoAssets=`https://github.com/M-simplifier/aya-daw/releases/download/v${version}`;
-const publicBase=new URL('https://m-simplifier.github.io/aya-daw/');
-const routes=[{file:'index.html',url:'',lang:'ja',developer:false},{file:'en/index.html',url:'en/',lang:'en',developer:false},{file:'developers/index.html',url:'developers/',lang:'ja',developer:true},{file:'en/developers/index.html',url:'en/developers/',lang:'en',developer:true}];
-const read=relative=>readFile(path.join(root,relative),'utf8');
-const htmlCache=new Map();
-const unescape=text=>text.replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'");
-const attr=(tag,name)=>unescape(tag.match(new RegExp(`\\b${name}=["']([^"']*)["']`,'i'))?.[1]??'');
-function checkRelease(html) {
- assert.ok(html.includes(`"softwareVersion":"${version}"`), 'Current release version missing');
- assert.ok(html.includes(`href="${demoAssets}/fold-and-bronze.aya"`), 'Editable synth example link missing');
- assert.ok(html.includes(`href="${demoAssets}/Fold-and-Bronze.wav"`), 'Synth audio link missing');
-}
-async function localTarget(url){
- assert.equal(url.origin,publicBase.origin);
- assert.ok(url.pathname.startsWith(publicBase.pathname),`Path escaped Pages base: ${url.href}`);
- const relative=decodeURIComponent(url.pathname.slice(publicBase.pathname.length));
- let file=path.join(root,relative),info=await stat(file).catch(()=>null);
- assert.ok(info,`Missing local target: ${relative}`);
- if(info.isDirectory()){file=path.join(file,'index.html');info=await stat(file).catch(()=>null);assert.ok(info,`Missing directory index: ${relative}`);}
- assert.ok(info.isFile(),`Target is not a file: ${relative}`);
- return file;
-}
+const base = new URL('https://m-simplifier.github.io/aya-daw/');
+const repository = 'https://github.com/M-simplifier/aya-daw/';
+const release = repository+'releases/download/v'+version+'/';
+const text = file => readFileSync(path.join(site,file),'utf8').replaceAll('\r\n','\n');
+const files = pages();
+assert.deepEqual(files.map(f=>f.route).sort(), ['', 'developers/', 'en/', 'en/developers/']);
+const generated = new Map(files.map(f=>[f.name,f.html]));
+const releaseNames = new Set(['Aya-Windows-x64.zip','aurora.aya','aurora.wav']);
+const media = JSON.parse(read('media-sources.json'));
+const songs = ['aurora', ...choices.map(n=>'chime-'+n), 'original','revised','east','west'];
+assert.equal(media.version,version);
+assert.deepEqual(Object.keys(media.music).sort(),[...songs].sort());
+const linked = new Set();
+let references=0, sources=0;
 
-let localReferences=0,sourceReferences=0;
-for(const route of routes){
- const html=await read(route.file),pageURL=new URL(route.url,publicBase);htmlCache.set(route.file,html);
- assert.match(html,new RegExp(`<html lang="${route.lang}">`));
- assert.equal((html.match(/<h1\b/g)??[]).length,1,`${route.file}: exactly one main heading`);
- assert.match(html,/<title>[^<]+<\/title>/);assert.match(html,/<meta name="description" content="[^"<>]{70,}"/);
- const canonical=html.match(/<link rel="canonical" href="([^"]+)"/);assert.equal(canonical?.[1],pageURL.href);
- for(const lang of ['ja','en','x-default'])assert.match(html,new RegExp(`<link rel="alternate" hreflang="${lang}" href="https://m-simplifier\\.github\\.io/aya-daw/`));
- assert.match(html,/<meta property="og:image" content="https:\/\/m-simplifier.github.io\/aya-daw\/assets\/aya-studio.jpg"/);
- assert.match(html,/<meta name="twitter:card" content="summary_large_image"/);
- assert.match(html,/<a class="skip-link" href="#main">/);
- assert.match(html,/<meta name="viewport" content="width=device-width,initial-scale=1"/);
- assert.doesNotMatch(html,/C:\\Users|\.codex|codex:\/\/|localhost|127\.0\.0\.1|SessionStart|MYStudio|オーナー|owner history|agent task/i);
- assert.doesNotMatch(html,/<audio\b[^>]*\bautoplay\b/i);
- const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1]);assert.equal(ids.length,new Set(ids).size,`${route.file}: duplicate IDs`);
- for(const tag of html.match(/<(?:a|link|script|img|audio)\b[^>]*>/g)??[]){
-  const reference=attr(tag,/^<(?:script|img|audio)/.test(tag)?'src':'href');if(!reference||/^(?:data:|mailto:)/.test(reference))continue;
-  const url=new URL(reference,pageURL);
-  if(/^<script|^<img|^<audio/.test(tag))assert.equal(url.origin,publicBase.origin,`${route.file}: no external runtime/media dependencies`);
-  if(url.origin===publicBase.origin){
-   const target=await localTarget(url);localReferences++;
-   if(url.hash){const targetHTML=await readFile(target,'utf8');const id=decodeURIComponent(url.hash.slice(1));assert.ok(targetHTML.includes(`id="${id}"`),`${route.file}: missing anchor ${reference}`);}
-  }else if(url.hostname==='github.com'&&url.pathname.startsWith('/M-simplifier/aya-daw/blob/main/')){
-   const source=decodeURIComponent(url.pathname.slice('/M-simplifier/aya-daw/blob/main/'.length));assert.ok((await stat(path.join(repo,source)).catch(()=>null))?.isFile(),`Missing linked repository source: ${source}`);sourceReferences++;
+for (const {route,name,html} of files) {
+  assert.ok(text(name) === html, name+': regenerate the pages with node site/scripts/build-pages.mjs');
+  const url = new URL(route,base);
+  const lang = route.startsWith('en/')?'en':'ja';
+  const developer = route.endsWith('developers/');
+  const topic = developer?'developers/':'';
+  assert.ok(html.includes(`<html lang="${lang}">`));
+  assert.equal((html.match(/<h1\b/g)??[]).length,1);
+  assert.match(html,/<title>[^<]+<\/title>/);
+  assert.match(html,/<meta name="description" content="[^"]{60,}"/);
+  assert.ok(html.includes(`<link rel="canonical" href="${url}">`));
+  for (const language of ['ja','en','x-default']) {
+    const expected = new URL((language==='en'?'en/':'')+topic,base);
+    assert.ok(html.includes(`<link rel="alternate" hreflang="${language}" href="${expected}">`));
   }
- }
- for(const tag of html.match(/<img\b[^>]*>/g)??[]){assert.ok(/\balt=/.test(tag),`${route.file}: image missing alt`);assert.ok(/\bwidth=/.test(tag)&&/\bheight=/.test(tag),`${route.file}: image dimensions missing`);}
- if(route.developer){
-  assert.equal((html.match(/<h2 id="section-/g)??[]).length,8,`${route.file}: all guide sections`);
-  assert.match(html,/compileProject/);assert.match(html,/preparePlan/);assert.match(html,/18,?000/);assert.match(html,/729/);assert.match(html,/32/);
-  assert.match(html,/Reference.hs/);assert.match(html,/Diagnostics.hs/);assert.match(html,/WASAPI/);
-  assert.match(html,/60000|60,000/);assert.match(html,/c\/n\/0/);assert.match(html,/456\.3482/);
-  assert.match(html,/architecture-branches/);assert.match(html,/source-diagram/);
-  assert.ok((html.match(/<pre><code>/g)??[]).length>=4,`${route.file}: source excerpts or diagram description missing`);
-  assert.match(html,route.lang==='ja'?/共有メモリーでの計画交換を含む負荷試験は、表の別の試験です/:/shared-memory exchange protocol is exercised by the separate load test/);
- }else{
-  checkRelease(html);
-  assert.equal((html.match(/data-study-phase=/g)??[]).length,3);
-  assert.match(html,/<audio[^>]+preload="none"/);
-  assert.match(html,/href="https:\/\/github.com\/M-simplifier\/aya-daw\/releases\/latest\/download\/Aya-Windows-x64.zip"/);
-  assert.match(html,/download="glass-tides.aya.json"/);assert.match(html,/THIRD-PARTY.md/);
-  assert.match(html,route.lang==='ja'?/ブラウザーで動く操作の説明図/:/illustrative browser interaction/);
-  assert.match(html,route.lang==='ja'?/編集画面は日本語/:/editor currently uses Japanese/);
- }
+  assert.ok(html.includes(`"softwareVersion":"${version}"`));
+  assert.ok(html.includes(`<meta property="og:image" content="${base}assets/aya-studio.jpg">`));
+  assert.ok(text('sitemap.xml').includes(`<loc>${url}</loc>`));
+  assert.match(html,/<a class="skip-link" href="#main">/);
+  assert.match(html,/<meta name="viewport" content="width=device-width,initial-scale=1"/);
+  assert.doesNotMatch(html,/C:\\Users|\.codex|codex:\/\/|localhost|127\.0\.0\.1|SessionStart|\.work\/|agent task/i);
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1]);
+  assert.equal(ids.length,new Set(ids).size,name+': duplicate ids');
+  for (const match of html.matchAll(/url\(#([^)]+)\)/g)) assert.ok(ids.includes(match[1]));
+  for (const match of html.matchAll(/aria-labelledby="([^"]+)"/g)) assert.ok(ids.includes(match[1]));
+  for (const [tag,type,attribute,reference] of html.matchAll(/<(a|link|img|script|audio|use)\b[^>]*?\s(href|src)="([^"]+)"[^>]*>/g)) {
+    const target = new URL(reference,url);
+    if (attribute==='src') assert.equal(target.origin,base.origin,'No external runtime or media');
+    if (target.origin===base.origin) {
+      assert.ok(target.pathname.startsWith(base.pathname),'Reference escapes Pages subpath');
+      let file = decodeURIComponent(target.pathname.slice(base.pathname.length));
+      if (!file || file.endsWith('/')) file += 'index.html';
+      assert.ok(statSync(path.join(site,file)).isFile(),name+' links to '+file);
+      if (target.hash) assert.ok(generated.get(file)?.includes(`id="${target.hash.slice(1)}"`),name+': missing '+reference);
+      if (file.startsWith('assets/')) linked.add(file.slice(7));
+      references++;
+    } else if (reference.startsWith(repository+'blob/main/')) {
+      const file = reference.slice((repository+'blob/main/').length);
+      assert.ok(statSync(path.join(repo,file)).isFile(),name+': missing linked source '+file);
+      sources++;
+    } else {
+      assert.ok(reference === repository.slice(0,-1) || reference === repository+'releases/tag/v'+version ||
+        (reference.startsWith(release) && releaseNames.has(reference.slice(release.length))), 'Unexpected link '+reference);
+    }
+    if (type==='img') {
+      assert.match(tag,/\balt="[^"]+"/);
+      assert.match(tag,/width="1600" height="1000"/);
+    }
+    if (type==='audio') {
+      assert.match(tag,/preload="none"/);
+      assert.match(tag,/\bcontrols\b/);
+      assert.doesNotMatch(tag,/\bautoplay\b/);
+    }
+  }
+  const recordings = [...html.matchAll(/<audio\b[^>]*src="[^"]*\/([^"/]+)\.mp3"/g)].map(match=>match[1]);
+  const expected = songs.filter(song=>developer?song!=='aurora':song==='aurora'||song.startsWith('chime-'));
+  assert.deepEqual(recordings.sort(),expected.sort());
+  assert.deepEqual([...html.matchAll(/data-period="(\d+)"/g)].map(m=>+m[1]),choices);
+  if (developer) {
+    for (const word of ['124,800','beatToFrame','toAudioPlan','compileProject','preparePlan','WASAPI','propose','apply','perform']) assert.ok(html.includes(word));
+    for (const [,example] of html.matchAll(/\bexamples\/([a-z.\-]+\.json)/g)) JSON.parse(sample(example));
+    assert.match(html,/apply original\.aya proposal\.json revised\.aya/);
+    assert.ok(html.includes('data-take="1"'));
+  } else {
+    for(const file of releaseNames) assert.ok(html.includes(`href="${release+file}"`));
+    assert.equal((html.match(/data-slot=/g)??[]).length,8);
+    assert.deepEqual([...html.matchAll(/data-jump="([\d.]+)"/g)].map(m=>+m[1]),[0,18.2,154.6]);
+    assert.match(html,lang==='ja'?/操作画面は日本語/:/editor is in Japanese/);
+  }
+}
+assert.doesNotMatch(text('main.js'),/AudioContext|OscillatorNode|fetch\(/);
+assert.match(text('style.css'),/prefers-reduced-motion/);
+assert.deepEqual([...linked].sort(),readdirSync(assets).filter(x=>x!=='media-sources.json').sort(),'Unreferenced website media');
+assert.deepEqual(media.screenshots.map(({file})=>file),['aya-studio.jpg','aya-ai.jpg','aya-mixer.jpg']);
+for (const {file,sha256} of media.screenshots) {
+  assert.equal(assetHash(file),sha256);
+  const image = read(file);
+  const sof = image.indexOf(Buffer.from([255,192]));
+  assert.ok(sof>0 && image.readUInt16BE(sof+5)===1000 && image.readUInt16BE(sof+7)===1600,'Expected a 1600×1000 baseline JPEG');
+}
+for (const [name,entry] of Object.entries(media.music)) {
+  const {score,scoreSHA256,pcm,file,sha256,examples} = entry;
+  assert.equal(file,name+'.mp3');
+  assert.equal(assetHash(file),sha256,file+' differs from the verified preview');
+  assert.equal(pcm.channels,2);
+  assert.equal(pcm.sampleRate,48000);
+  assert.equal(pcm.bits,24);
+  assert.match(pcm.sha256,/^[a-f0-9]{64}$/);
+  assert.equal(entry.previewFrames,name==='aurora'?171*48000:pcm.frames);
+  assert.ok(entry.previewFrames<=pcm.frames);
+  checkMp3(read(file),entry.previewFrames);
+  if (name==='aurora' || name.startsWith('chime-')) {
+    assert.equal(score,name+'.score.json');
+    assert.equal(assetHash(score),scoreSHA256);
+    const source = name==='aurora'?sample(score):json(study(Number(name.slice(6))));
+    assert.ok(read(score).toString()===source,'Update site media after changing '+score);
+  } else {
+    assert.ok(Object.keys(examples).length);
+    for (const [file,digest] of Object.entries(examples)) assert.equal(hash(sample(file)),digest,file+' changed');
+  }
+}
+for (const [a,b] of [['original','revised'],['east','west'],['chime-13','chime-12'],['chime-13','chime-16']]) {
+  assert.notEqual(media.music[a].pcm.sha256,media.music[b].pcm.sha256,'Identical comparison exports');
+  assert.notEqual(media.music[a].sha256,media.music[b].sha256,'Identical comparison previews');
+}
+assert.deepEqual(circuit(12),[0,4]);
+assert.deepEqual(circuit(13),[0,5,2,7,4,1,6,3]);
+assert.deepEqual(circuit(16),[0]);
+const song = JSON.parse(read('aurora.score.json'));
+assert.equal(song.tempo,150);
+assert.equal(song.beatsPerBar,4);
+const opening = song.clips.filter(c=>c.track==='chime' && c.at<52).map(c=>c.at);
+assert.deepEqual(opening,[0,6.5,13,19.5,26,32.5,39,45.5]);
+const strike = song.patterns.find(p=>p.id==='strike');
+assert.equal(strike.length,6.5);
+assert.deepEqual(strike.notes.map(([at,,pitch])=>[at,pitch]),[[0,66],[0.75,73],[1.5,74]]);
+assert.ok(song.clips.some(c=>c.track==='cantus' && c.at===52));
+assert.equal(52*60/song.tempo,firstVoice);
+assert.equal(opening[1]*60/song.tempo*48000,124800);
+let seconds=0, start=0, bpm=song.tempo;
+for (const next of [...song.conductor.tempos,{beat:384}]) {
+  if(next.beat>384) break;
+  seconds+=(next.beat-start)*60/bpm;
+  start=next.beat; bpm=next.bpm;
+}
+assert.equal(Math.round(seconds*48000),154.6*48000,'Return cue moved');
+assert.ok(song.clips.some(c=>c.track==='chime'&&c.at===384));
+assert.ok(media.music.aurora.pcm.frames>seconds*48000);
+console.log(`Site OK: ${files.length} pages, ${references} internal links, ${sources} source links, ${songs.length} audio files.`);
+
+const waveIndex = process.argv.indexOf('--wav');
+if (waveIndex!==-1) {
+  const wav = readFileSync(process.argv[waveIndex+1]);
+  assert.equal(hash(wav),media.music.aurora.pcm.sha256,'Release WAV differs from the preview source');
+  console.log('AURORA source matches the full release WAV.');
 }
 
-const media=JSON.parse(await read('assets/media-sources.json'));
-for(const item of [media.screenshot,media.audio]){const bytes=await readFile(path.join(root,'assets',item.file));assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256,`Media hash differs: ${item.file}`);}
-const wav=await readFile(path.join(root,'assets/glass-tides.wav'));
-const {format,durationSeconds}=verifyOriginalRender(wav);
-assert.equal(media.audio.sha256,renderSHA256);
-for(const [key,value] of Object.entries({...format,durationSeconds}))assert.equal(media.audio[key],value,`Audio metadata differs: ${key}`);
-const projectBytes=await readFile(path.join(root,'assets/glass-tides.aya.json'));
-const project=verifyOriginalProject(projectBytes);
-assert.equal(media.project.sha256,projectSHA256);
-assert.deepEqual(projectBytes,await readFile(path.join(repo,'examples/glass-tides.aya.json')),'Site project must match the tracked example exactly');
-assert.match(await read('main.js'),/prefers|audio|copy/);assert.doesNotMatch(await read('main.js'),/AudioContext|OscillatorNode|fetch\(['"]\/api/);
-assert.match(await read('style.css'),/prefers-reduced-motion/);
-assert.match(await read('sitemap.xml'),/en\/developers\//);
-
-const urlIndex=process.argv.indexOf('--url');
-if(urlIndex!==-1){
- const base=new URL(process.argv[urlIndex+1]);
- for(const route of routes){const response=await fetch(new URL(route.url,base));assert.equal(response.status,200);const body=await response.text();assert.match(body,new RegExp(`<html lang="${route.lang}">`));if(!route.developer)checkRelease(body);}
- const response=await fetch(new URL('assets/glass-tides.wav',base),{headers:{Range:'bytes=0-43'}});assert.equal(response.status,206);assert.match(response.headers.get('content-type'),/audio\/wav/);assert.equal((await response.arrayBuffer()).byteLength,44);
- const json=await fetch(new URL('assets/glass-tides.aya.json',base));assert.equal(json.status,200);assert.equal((await json.json()).name,project.name);
- console.log('HTTP:4routes+audio-range+project-download passed.');
+const index = process.argv.indexOf('--url');
+if (index!==-1) {
+  const served = new URL(process.argv[index+1]);
+  if (!served.pathname.endsWith('/')) served.pathname += '/';
+  for (const {route,html} of files) {
+    const response=await fetch(new URL(route,served));
+    assert.equal(response.status,200);
+    assert.equal(hash((await response.text()).replaceAll('\r\n','\n')),hash(html),'Unexpected served HTML '+route);
+  }
+  for (const name of songs) {
+    const file = name+'.mp3';
+    const response = await fetch(new URL('assets/'+file,served),{headers:{Range:'bytes=0-767'}});
+    assert.equal(response.status,206);
+    assert.match(response.headers.get('content-type'),/^audio\/(mpeg|mp3)/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),read(file).subarray(0,768));
+  }
+  for (const file of ['aurora.score.json', ...choices.map(n=>'chime-'+n+'.score.json')]) {
+    const response = await fetch(new URL('assets/'+file,served));
+    assert.equal(response.status,200);
+    assert.equal(hash(Buffer.from(await response.arrayBuffer())),assetHash(file));
+  }
+  console.log('HTTP OK: published page contents, byte ranges and score downloads.');
 }
-console.log(`Site check passed:4pages,${localReferences} local references,${sourceReferences} linked source files; original media hashes verified.`);

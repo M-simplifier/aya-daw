@@ -29,6 +29,22 @@ launcher selects an available IPv4 loopback port and opens its actual URL.
 - POST /api/midi/import, body {name,data:base64}, returns {project,warnings}. POST /api/midi/export, body Project, returns {files:[{name,url}],warnings}.
 - POST /api/shutdown closes the local app and audio worker; `Close.cmd` uses this route.
 
+## Studio services in 0.3
+
+| Route | Input | Result |
+| --- | --- | --- |
+| GET `/api/aurora` | — | The editable demo project shipped in the ZIP or built by the source build script. |
+| POST `/api/edit/context` | `{project,scope}` | Scoped notes, identities and context for a proposal. |
+| POST `/api/edit/preview` | `{project,proposal}` | Candidate `{project,resolved,report}`, without installation. |
+| POST `/api/edit/apply` | `{project,proposal}` | Validated result from the stamped proposal. The client commits via `compile`. |
+| POST `/api/preview-plan` | A complete candidate project | Installs a temporary native plan. The committed score stays in `bootstrap`. |
+| POST `/api/perform` | `{project,rules,events}` | An editable performance and source report. |
+| POST `/api/export-bundle` | `{project,request}` | `{files,manifest}` with URLs for the generated WAVs and metadata. |
+
+Status adds `frame` and `sampleRate`. During an audition the engine uses the candidate's coordinate system and its ordered `trackIds` and `busIds` for `trackPeaks` and `busPeaks`. Submit `transport` with `{"action":"stop"}` to restore the committed plan. A successful compile replaces both. Pause and seek retain an audition. The service has one shared transport per local instance.
+
+The project may have a [conductor](conductor.md), [mixer](mixer.md), integer `silenceFrame` and [sparse occurrence edits](edit.md) on a clip. Older readers may discard them. `schema score` describes the **input score** accepted by the CLI. The stored project has its own shape. Use `mixer` or `conductor` with just a project filename to extract that section and with two extra paths to replace the section in a new file.
+
 ## Project JSON v1
 
 All IDs are persistent unique strings. Beats are quarter-note units. Tick quantization at boundary may use rational internal time; sample conversion happens once. Pitch is semitone units relative to MIDI 0, including fractions; tuning maps scale/step generators into this continuous pitch or Hz without rounding. Notes and transformations can be expressed directly without MIDI hardware.
@@ -77,7 +93,7 @@ affect all referring clips; making a source independent allocates new IDs.
 
 Resolved = {patterns:[{id,length,notes:[Note]}], notes:[{id,trackId,clipId,start,duration,pitch,frequency,velocity}], lengthBeats:number}.
 Track instrument IDs are `bass`, `pad`, `bell`, `lead`, `pluck`, `kick`, `snare`,
-`hat`, `sample`, `wobble` and `synth`. The optional `patch.wobbleRate` is a finite number
+`hat`, `sample`, `wobble`, `synth`, `choir`, `bowed` and `glass`. The optional `patch.wobbleRate` is a finite number
 from 0.5 to 4 cycles per quarter note. The default is 2. Wobble uses `tone`
 for the metallic bite, `resonance` for formant emphasis and `cutoff` for
 the upper layers. The instrument starts its cycle at each note onset.
@@ -88,7 +104,7 @@ beat rate field. The synth-specific automation parameters are `pmIndex`,
 `fold`, `drive` and `vowel`; `wobbleRate` automation applies to both Synth
 and Wobble. A track preserves its lanes when its instrument changes and plays
 the lanes supported by the current instrument. Older project files load with
-the default synth patch. [Synth controls and an editable example](audio-synth.md).
+the default synth patch. The expressive voices share `expression` and Choir also accepts `vowel`. See [instruments](instruments.md). [Synth controls and an editable example](audio-synth.md).
 
 `Aya.EnginePlan` translates admitted music to `Aya.Audio` using integer frame
 boundaries rounded once at 48 kHz. Simultaneous resolved notes are ordered by

@@ -1,31 +1,140 @@
 {
-  "screenshot": {
-    "file": "aya-studio.jpg",
-    "description": "Unmodified actual Aya editor capture; Glass Tides open, native audio connected;2026-10-30",
-    "sha256": "76eaaf2ceac5c10c1d93c95baccd4cbd366f5cb9a90abc8b0ef8578f799aece0"
-  },
-  "audio": {
-    "file": "glass-tides.wav",
-    "sourceProject": "examples/glass-tides.aya.json",
-    "description": "Original Aya native-engine full render, tracked in site/assets; no browser synthesis or third-party music",
-    "sha256": "432c5a807c545ccf0eee2a10dbf798fabe0708cc1b28f212c5612e53f06fc733",
-    "durationSeconds": 97.27225,
-    "channels": 2,
-    "sampleRate": 48000,
-    "bits": 24
-  },
-  "waveform": {
-    "file": "glass-tides-wave.svg",
-    "source": "site/assets/glass-tides.wav",
-    "description": "Peak envelope derived from the original stereo WAV"
-  },
-  "art": {
-    "file": "pattern-weave.svg",
-    "description": "Original programmatically drawn score study, illustrative"
-  },
-  "project": {
-    "file": "glass-tides.aya.json",
-    "source": "examples/glass-tides.aya.json",
-    "sha256": "cee42daec50e5f3dee7653501dde8d52a698ce3902c9304404da1712fb380cd7"
+  "version": "0.3.0",
+  "screenshots": [
+    {
+      "file": "aya-studio.jpg",
+      "sha256": "04dabc4dc58b34e320773037d416330e8e42934a6b8a5cab193482561b62400c"
+    },
+    {
+      "file": "aya-ai.jpg",
+      "sha256": "5f61affaff8bb9a604c3459d577db687fababbb82755934545d70742bedf56be"
+    },
+    {
+      "file": "aya-mixer.jpg",
+      "sha256": "9546bd27a03385f6ffc0da9088f2d7792882008e76ced8d2269858ba8c35114a"
+    }
+  ],
+  "music": {
+    "aurora": {
+      "score": "aurora.score.json",
+      "scoreSHA256": "45a02d6f3803ea02c2639fab14c2d947c1a5a210aedec9b16ddb09658d063186",
+      "pcm": {
+        "frames": 8557236,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "cc525973436b7e50cec550a8c1ee5cc9f91bcc9ed92c5c8e78becd50cbb837a2"
+      },
+      "file": "aurora.mp3",
+      "previewFrames": 8208000,
+      "sha256": "e7acb58ea42f0405c198592c445888abad0a773cb77ea3627d59df520b3e31f0"
+    },
+    "chime-12": {
+      "score": "chime-12.score.json",
+      "scoreSHA256": "7075f8c7edd2b20ee331772d4f6d2a53cda4b13979d7169743199950f7678f70",
+      "pcm": {
+        "frames": 1300800,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "c374a2e0890a1b36353fa471ab48d611e10386afc74f6c6a9d37745b7b91ad92"
+      },
+      "file": "chime-12.mp3",
+      "previewFrames": 1300800,
+      "sha256": "edc86ba068f7954eb932e8ae780935eda024b86a630c7983ff851b575e09e9eb"
+    },
+    "chime-13": {
+      "score": "chime-13.score.json",
+      "scoreSHA256": "cfcb7a094206327b1d754f2cf2c5444a9e0fcd2d99d7650a5362c1b875635bfc",
+      "pcm": {
+        "frames": 1300800,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "e3824856fece56f334c5d345d003d1d56b13b2ab5ea90ed70bbb85383dd511fd"
+      },
+      "file": "chime-13.mp3",
+      "previewFrames": 1300800,
+      "sha256": "a135a302887dd314e8d450180c7bc1ff1f587cc6ec6ddc31e388e44095da2dbf"
+    },
+    "chime-16": {
+      "score": "chime-16.score.json",
+      "scoreSHA256": "72ba9019df9a729cfefc69317196a4a6ef4ec7c1bc29132fb663a5acb5b7d34d",
+      "pcm": {
+        "frames": 1300800,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "6d43a8b676aa29962a189fe3a9c70344af96d70e1081b0e69b3bc55c2c3e1a37"
+      },
+      "file": "chime-16.mp3",
+      "previewFrames": 1300800,
+      "sha256": "2a7a93c1890a651c6a846400fffd1b23730a07dd9a167f4402e55e96c67520a2"
+    },
+    "original": {
+      "examples": {
+        "edit-repeat.score.json": "03fde4542f6a1759b5048f9c8a50871d15a98bf3722cc2bcbda6008a8b1529a8"
+      },
+      "pcm": {
+        "frames": 705429,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "cfa43899874052b6e386b4a065270f0975e5d9ad6e2d6c92abd7de6770ca0095"
+      },
+      "file": "original.mp3",
+      "previewFrames": 705429,
+      "sha256": "56d96c722e612b1c65bebd46d9fd73cb882e4700d2728851c8bda2673a98c218"
+    },
+    "revised": {
+      "examples": {
+        "edit-repeat.score.json": "03fde4542f6a1759b5048f9c8a50871d15a98bf3722cc2bcbda6008a8b1529a8",
+        "edit-repeat.json": "098f3ceb990cbfd560985d9f4e6f3d85b028f9a55000dbae0836726f58ed4021"
+      },
+      "pcm": {
+        "frames": 705429,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "10fd7273b0e7c9e620075bcb040eb8b2d70fc536039cc7cde5cbe15596d6e5c9"
+      },
+      "file": "revised.mp3",
+      "previewFrames": 705429,
+      "sha256": "5ad0b222c52c92e0789ed9e3674cd4ae62711c34502c05f985ea720f06f0e6e6"
+    },
+    "east": {
+      "examples": {
+        "perform.score.json": "8dd61e3001c538e195ed877e5054c46af6847c7d9a015043874372e7a495a54b",
+        "perform.rules.json": "982349cccdea6cddf7098183cc68b94e829b8537cbc35e4b523d33b5dab2cdbf",
+        "perform-east.events.json": "510bbf85df1c1c6a4410b75e34d90311e7b73dc757dc9efadca114b2dcda153a"
+      },
+      "pcm": {
+        "frames": 2025600,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "8f020641a4494172b255e8131453fea9004e6053441d0272fafdf3188518f799"
+      },
+      "file": "east.mp3",
+      "previewFrames": 2025600,
+      "sha256": "5f01bbdca24248221261388698d658b95449963292ae67c10e5c36476f575f5a"
+    },
+    "west": {
+      "examples": {
+        "perform.score.json": "8dd61e3001c538e195ed877e5054c46af6847c7d9a015043874372e7a495a54b",
+        "perform.rules.json": "982349cccdea6cddf7098183cc68b94e829b8537cbc35e4b523d33b5dab2cdbf",
+        "perform-west.events.json": "5b55cc5f327833aac1822fd9903824734a3cad61171b742220eaa942744620f4"
+      },
+      "pcm": {
+        "frames": 2025600,
+        "sampleRate": 48000,
+        "channels": 2,
+        "bits": 24,
+        "sha256": "8a640efd0141911237e788a97e897265ee76ede61b6919aa121421e84fdbced1"
+      },
+      "file": "west.mp3",
+      "previewFrames": 2025600,
+      "sha256": "e8db576a8867be46a194659c82ef742c369863bf7474a06f1e04011a1cba437b"
+    }
   }
 }

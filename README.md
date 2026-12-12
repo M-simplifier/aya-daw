@@ -1,118 +1,69 @@
 # Aya
 
-**Make a pattern, hear a variation, arrange a whole piece.**
+[Listen and play with the score](https://m-simplifier.github.io/aya-daw/en/) · [Windows x64](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [日本語](README.ja.md) · [0.3.0 release notes](docs/releases/v0.3.0.md)
 
-Aya is a local Windows composition studio for generative and microtonal
-electronic music. Draw notes or create Euclidean rhythms, arpeggios and chord
-progressions; transform them, make the result directly editable, and arrange
-linked clips across tracks. Save the whole project, including its WAV samples,
-then export a stereo mix or individual track stems.
+**Change one entrance of a melody. Let its other appearances remember the original.**
 
-[Official website](https://m-simplifier.github.io/aya-daw/en/) ·
-[日本語](README.ja.md) ·
-[Download for Windows](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) ·
-[Developer guide](docs/developer-guide.en.md)
+Aya is a local composition studio for Windows. A note can belong to a written phrase, a mathematical pattern or a performance triggered by an event. Arrange those sources together, play them through native Haskell instruments and keep individual changes editable. The graphical studio, the JSON command line and the MCP server share the compiler and audio engine.
 
-## Start making music
+[![AURORA in the Aya editor](https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg)](https://m-simplifier.github.io/aya-daw/en/)
 
-Aya v0.2.0 includes the programmable synth, tempo-synced growl and
-`aya-score.exe` in its Windows ZIP. [Release notes](docs/releases/v0.2.0.md).
+## Hear the first change
 
-1. Extract the Windows ZIP into a writable folder and double-click **Launch.cmd**.
-   Aya opens its browser editor and a separate native audio worker. No Haskell
-   installation, account or terminal is needed for the download.
-2. Start with **Glass Tides**, the included original 40-bar, 19-EDO composition,
-   or choose **新規** for a blank project. The current app interface is Japanese;
-   the website and developer documentation are available in English and Japanese.
-   Use **開く** to try `examples/fold-and-bronze.aya`, the four-bar synth demo.
-3. Add tracks and patterns. Draw individual notes, or use **規則で作る** to generate
-   them. Transpose, rotate, reverse, stretch, invert or filter notes by seeded
-   probability. **音符に確定** materializes the result for direct editing.
-4. Place clips on the timeline, build an introduction, main section, variation
-   and ending, then adjust instruments, gain, pan, filter and automation.
-5. **保存** downloads a self-contained `.aya` JSON project. **開く** restores it.
-   The included `.aya.json` examples can be opened too. **書き出す** exports WAV;
-   enable track WAVs to obtain stems. Download the files listed in the result.
-6. Save before leaving. **Close.cmd** closes both the local server and its audio
-   worker; closing only the browser tab leaves the app available to reopen.
+1. Extract the ZIP to a writable folder and double-click **Launch.cmd**. The editor opens in your browser. Playback uses a local native worker. The controls are in Japanese.
+2. Open **AURORA** and press Space. A bell sounds every 13 eighth notes against a bar of eight. At 0:20.8 they meet on the downbeat and the choir takes the melody. All 18 tracks are synthesized in Aya. [Listen to the original WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.3.0/aurora.wav).
+3. Select the pink clip at bar 14 on **Aurora**, the second track. Choose **With AI**, **2半音上げる** (up two semitones), **例を試す**, then **差分を表示**. Switch between **A** and **B** to hear the first eight bars of the choir with the band. The example runs locally. You can also copy a request for a model you choose and paste its proposal back.
+4. Accept with **この提案を採用** or discard with **採用せず閉じる**. Ctrl+Z undoes the accepted edit. **保存** downloads the editable `.aya` file, with imported samples embedded. **開く** opens it. Save your work and run **Close.cmd** to stop the local service.
 
-Built-in sounds include bass, pad, bell, lead, pluck, kick, snare, hat, a
-WAV sample instrument, a tempo-synced growl and a programmable synth. The
-Sound inspector includes the synth's oscillators, phase modulation, wavefold,
-drive, formants and independent sub. [Synth controls and editable
-example](docs/audio-synth.md) · [Wobble preset recipes](docs/audio-wobble.md).
-Pitch remains continuous; EDO scales are not rounded to
-12-tone MIDI notes. PC keyboard performance can be recorded as notes. Undo,
-redo, local recovery, clip looping, mute/solo, delay and gain/pan/cutoff
-automation use the same project model.
+[Studio walkthrough](docs/studio.md) · [Mixer controls](docs/mixer-ui.md) · [Music notes](docs/music.md) · [Working with picture](docs/film.md)
 
-Projects and samples stay local. The editor talks only to its loopback service;
-there is no audio upload or Web Audio synthesizer fallback. Native GHC code
-calculates the samples for playback and offline export.
+## Work without a screen or an audio device
 
-## Compose and export from a script
+From PowerShell in the extracted folder, try a single change to the third repetition. Use a fresh directory name for each export.
 
-`aya-score.exe` builds an editable `.aya` from a JSON score, inspects projects,
-and renders stereo WAV with Aya's native audio engine. Run `aya-score.exe schema`
-for the fields and a working example. See the [score CLI guide](docs/score-cli.md).
+```powershell
+.\aya-score.exe capabilities
+.\aya-score.exe build examples\edit-repeat.score.json first.aya
+.\aya-score.exe propose first.aya examples\edit-repeat.json | Set-Content -Encoding utf8 proposal.json
+.\aya-score.exe apply first.aya proposal.json second.aya
+.\aya-score.exe render second.aya second.wav
+.\aya-score.exe analyze second.wav
+```
 
-## Current scope
+`query` describes a passage. `preview` renders a candidate without changing the score. `apply` checks the base and the resulting changes again. For a tool client, start `aya-score.exe mcp first.aya new-takes` over stdio with an unused workspace path. The GUI has no built-in cloud connection. A model client can share the data you give it with its provider.
 
-Windows x64, WASAPI shared/event output, fixed 48 kHz stereo. WAV exports are
-24-bit PCM and include release/delay tails. Imported WAVs may be mono or stereo
-PCM 8/16/24/32-bit or float 32/64-bit. The capacity limits are 32 tracks, 256
-patterns, 2,048 clips, 32,768 arranged notes and 256 simultaneous releasing or
-sustained song voices. Invalid data is rejected with a reason.
+| I want to… | Start here |
+| --- | --- |
+| Write notes, motifs, Euclidean patterns and fractional pitches | [Score JSON](docs/score-cli.md) · [Motifs](docs/motif-score.md) · [Synth](docs/audio-synth.md) · [Choir, bowed string and glass](docs/instruments.md) |
+| Ask for a change to one passage | [Scoped edits and A/B audio](docs/edit.md) · [MCP](docs/mcp.md) |
+| Score a moving picture or replay game events | [Conductor](docs/conductor.md) · [Event performances](docs/performance.md) |
+| Make room for a lead, print stems or deliver a loop | [Mixer](docs/mixer.md) · [WAV bundles](docs/export.md) · [Loudness and masking](docs/analysis.md) |
+| Process a file with a trusted external effect | [Offline CLAP host](docs/clap.md) |
+| Follow a note into the engine | [Architecture](docs/architecture.md) · [HTTP and project format](docs/INTERFACES.md) · [Renderer measurements](docs/render-engine.md) |
 
-MIDI files: import SMF type 0/1 with PPQN timing; export type 0 at 960 PPQN.
-Tempo changes are flattened into elapsed-time-preserving note positions in a
-constant-tempo project. Continuous bends are held at their onset pitch with a
-warning. Export uses per-note channels and pitch bend for microtones, requires
-a receiver that supports the declared bend range, and supports 15 simultaneous
-melodic voices. Instrument sounds, effects, automation and samples belong in
-WAV/stems. External MIDI hardware, VST hosting and multitempo editing are not
-implemented.
+## Boundaries
 
-## Build and contribute
+Windows x64, WASAPI shared event output, 48 kHz stereo. Up to 64 tracks, 16 buses, 256 patterns, 2,048 clips, 131,072 arranged notes and 256 sustained or releasing voices. CPU cost depends on instruments and effects. Exports support PCM16, PCM24 and float32. MIDI file import accepts PPQN type 0/1, export is type 0 at 960 PPQN. Changing bends within a held note remain approximate.
 
-Install ordinary GHC **9.14.1** and Cabal **3.18.2.0** on Windows and make
-`ghc`/`cabal` available on PATH. Node 24 runs frontend/site checks; Python 3.10+
-collects package notices. No frontend package installation or build is needed.
+Open existing v1 projects directly. Keep a backup when moving between releases. Older apps can silently omit new fields. The studio supports embedded samples and keyboard note recording. Multichannel microphone recording, live third-party instrument hosting, VST3 and ASIO are outside this release. Picture and reference ambience stay in the browser and are excluded from rendered audio.
+
+## Build on Windows
+
+Use GHC 9.14.1, Cabal 3.18.2.0, Node 24 and Python 3.13. From PowerShell in the source tree:
 
 ```powershell
 cabal update
 ./scripts/build.ps1 -Tests
 node scripts/score-smoke.mjs .work/bin/aya-score.exe
+node tests/edit/cli.mjs .work/bin/aya-score.exe
+node tests/performance/cli.mjs .work/bin/aya-score.exe
+node tests/mcp/smoke.mjs .work/bin/aya-score.exe
 node --test tests/ui/*.test.mjs
 node site/check.mjs
 ```
 
-The pure compiler validates identities and rational musical intervals before
-resolving generators, transformations and arrangement. It converts boundaries
-to sample positions once. The audio worker owns persistent synthesis and effect
-state; a thin C layer binds Windows audio, process and shared-memory operations.
-Read the [developer guide](docs/developer-guide.en.md),
-[API contract](docs/INTERFACES.md) and [audio validation](docs/audio-validation.md)
-for the exact boundaries and measured evidence. Tests do not establish a
-universal realtime deadline or artistic quality.
-
-**Redistribution differs from a local build.** GHC's default Windows build can
-statically include GMP. To make the licensed release package instead:
-
-```powershell
-./scripts/build.ps1 -Release -Tests
-./scripts/package.ps1 -SkipBuild
-```
-
-This verifies and links a replaceable GMP DLL, bundles complete corresponding
-source and original notices, and removes build-machine debug paths. It does not
-change the installed toolchain. Use a writable extraction directory; launchers
-and recovery files remain relative to that directory.
+For redistribution, run `./scripts/build.ps1 -Release -Tests` followed by `./scripts/package.ps1 -SkipBuild` in a clean checkout. Use the generated ZIP. The release recipe verifies a replaceable GMP DLL and includes its source, notices and replacement instructions. Development executables may link GMP statically.
 
 ## License
 
-Aya's own source and original example are [MIT](LICENSE). Dependencies keep
-their own licenses. The Windows download includes **LGPL-3.0-or-later GNU MP**
-as a replaceable DLL with its complete source and replacement instructions.
-Read [THIRD-PARTY.md](THIRD-PARTY.md) and the bundled notices before redistributing.
-Imported samples and the music you create are not relicensed by saving them.
+Aya source and original examples are [MIT](LICENSE). Dependencies retain their own licenses. The Windows package uses **GNU MP under LGPL-3.0-or-later**. Read [THIRD-PARTY.md](THIRD-PARTY.md) before redistributing. Saving music in Aya does not change its ownership or license.

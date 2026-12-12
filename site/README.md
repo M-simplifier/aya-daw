@@ -1,42 +1,97 @@
-# Aya public website
+# Aya website
 
-The four committed HTML pages are ready to serve without a build, package
-installation, external font, CDN, account, or application backend. GitHub Pages
-serves this directory at `https://m-simplifier.github.io/aya-daw/`.
+The four public pages ship as static HTML. Serve this directory at
+[the Pages subpath](https://m-simplifier.github.io/aya-daw/).
+The musician pages are `/` and `/en/`. The corresponding engineering walkthroughs
+are `/developers/` and `/en/developers/`. The site needs no live Aya server, CDN,
+account or package install.
 
-- Japanese main page: `index.html`
-- English main page: `en/index.html`
-- Japanese developer guide: `developers/index.html`
-- English developer guide: `en/developers/index.html`
+## Edit and verify
 
-`main.js` handles the navigation, the clearly labelled silent illustration,
-and playback of the original exported song. It has no live Aya service calls or
-browser synthesizer. The WAV uses `preload="none"` and plays only on request.
+Run these commands from the repository root with Node 24.
 
-`node site/check.mjs` checks the static routes, relative links, anchors, local
-assets, both languages, source links, metadata, media hashes and project example.
-An optional `--url http://127.0.0.1:PORT/aya-daw/` also checks served routes,
-range requests and the project download against a local preview.
+```powershell
+node site/scripts/build-pages.mjs
+node site/check.mjs
+```
 
-The maintained musician-page copy and shared HTML layout are in
-`scripts/build-pages.mjs`. The developer prose comes from
-`../docs/developer-guide.ja.md` and `../docs/developer-guide.en.md`.
-After editing these sources, `node site/scripts/build-guides.mjs` regenerates
-all four committed pages and the original score/waveform assets. This refresh
-step is for maintainers; readers and Pages deployment need no build.
+Edit `scripts/build-pages.mjs` for the shared layout and musician pages,
+`scripts/guide.mjs` for the developer text and Haskell excerpts,
+`scripts/score-art.mjs` for the diagrams and `scripts/music.mjs` for the
+rhythm study. Commit the regenerated HTML. The checker verifies the generated
+pages against their inputs, links, anchors, release URLs, referenced sources,
+metadata, recording formats, checksums, scores and selected musical timings.
 
-`assets/media-sources.json` records provenance and content hashes. The actual
-editor capture is unmodified. The music is the complete original stereo
-48 kHz/24-bit Aya export, tracked at `assets/glass-tides.wav`; the waveform is
-derived from that file. Regeneration does not require an ignored local export.
-`scripts/media.mjs` pins the independently verified full-render SHA-256
-`432c5a807c545ccf0eee2a10dbf798fabe0708cc1b28f212c5612e53f06fc733`
-and its exact project. Both the build and check validate the actual PCM format,
-complete duration and digest. The downloaded project must also match the
-tracked `../examples/glass-tides.aya.json` byte for byte. Verify a replacement
-render before refreshing these paired pins. The score artwork and explanatory
-browser illustration are original work.
+With the release built, `node site/check.mjs --wav dist/aurora.wav` compares
+the complete WAV against the preview source. With a range-capable HTTP server,
+`node site/check.mjs --url https://m-simplifier.github.io/aya-daw/` also
+compares all four served pages, requests one MP3 frame from each recording and
+checks score downloads. Use the actual preview URL for a local server.
 
-Aya's own code is MIT-licensed. The Windows app's third-party dependency
-notices and redistribution conditions are linked through `../THIRD-PARTY.md`;
-the site does not describe the complete bundled application as solely MIT.
+## Refresh the recordings
+
+Use the matching release build of `aya-score` and a local FFmpeg installation
+with [libmp3lame](https://ffmpeg.org/ffmpeg-codecs.html#libmp3lame).
+FFmpeg is a maintainer tool. The website and the Windows ZIP do not ship it.
+
+```powershell
+node site/scripts/media.mjs .\.work\bin\aya-score.exe ffmpeg
+node site/scripts/build-pages.mjs
+node site/check.mjs
+```
+
+The second argument can be a path to ffmpeg.exe. The script calls Aya's own
+build and render commands. It creates these listening examples in a temporary
+folder, checks the 48 kHz stereo 24-bit WAVs and encodes 256 kb/s MP3 previews.
+
+- **AURORA / The Thirteenth Chime** comes from
+  [the release score](../examples/aurora.score.json).
+  The preview fades the last quiet decay over 0.4 seconds and ends at 2:51.
+  The downloadable WAV retains the full tail. The opening dial marks the
+  eight chime entries, reaching beat one again as the choir comes in at 20.8 s.
+- **Three Notes** is a separate fourteen-bar study. Only the length of
+  `strike` changes between scores. The diagrams show a row for each entrance,
+  with horizontal position given by the number of eighth notes modulo eight.
+- **Four Answers** uses [the repeat score](../examples/edit-repeat.score.json).
+  The second take applies the exact report returned by `propose` for
+  [one edit](../examples/edit-repeat.json).
+- **Copper Stairs** uses [one score](../examples/perform.score.json) and
+  [one set of rules](../examples/perform.rules.json). The two `perform` calls
+  differ only in their [east](../examples/perform-east.events.json) and
+  [west](../examples/perform-west.events.json) event logs.
+
+Review the release inputs before refreshing `assets/media-sources.json`.
+It records the score and example digests, full WAV file digest and PCM frame count,
+preview length and MP3 digest, and the editor captures. JSON source comparisons
+normalize CRLF to LF. The WAV digest includes its header. Encoder versions can
+change the MP3 bytes, so retain the checked previews across routine HTML edits.
+
+For new screenshots, use a fresh local Aya session at 1600 × 1000. Open AURORA,
+fit the song, select the choir clip at beat 52 and show the sound controls.
+Capture the viewport as a baseline JPEG for `aya-studio.jpg`. Also capture
+the With AI comparison using the built-in two-semitone proposal and the choir
+mixer channel as `aya-ai.jpg` and `aya-mixer.jpg`. The mixer capture shows
+playback at 22.930 s with the master lowered to −40 dB for monitoring.
+The exported recordings retain the score's original mix. Exclude browser chrome, private projects,
+account details and file pickers. Refresh the manifest with the media command.
+
+## Playback checks
+
+[HTML media events](https://html.spec.whatwg.org/multipage/media.html#media-playback)
+drive the diagrams. The highlighted position follows playback time, including
+after seeking. Browser time updates and MP3 decoding are approximate. The frame
+numbers in the guide refer to Aya's source timeline. A native audio control
+remains available with scripting disabled. Following the
+[W3C audio control guidance](https://www.w3.org/WAI/WCAG22/Understanding/audio-control.html),
+playback starts on a listener action and pauses any previous track.
+The native range input uses elapsed-time text as described in the
+[WAI media seek example](https://www.w3.org/WAI/ARIA/apg/patterns/slider/examples/slider-seek/).
+
+Check both languages on narrow and wide screens. Confirm no initial audio
+request, play each cue, seek with the keyboard and switch studies during playback.
+The previous audio should stop. Escape pauses playback. Compare the two edits
+and event takes, switch all three studio views, save each score and try the
+language links. Repeat without JavaScript to check native playback and links.
+
+Aya's own code is MIT-licensed. See [third-party notices](../THIRD-PARTY.md)
+for the Windows distribution.

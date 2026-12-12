@@ -1,122 +1,241 @@
-import {readFile,writeFile,mkdir,copyFile} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import {sha256,verifyOriginalRender,verifyOriginalProject} from './media.mjs';
+import { fileURLToPath } from 'node:url';
+import { version, site } from './media.mjs';
+import { choices, circuit, firstVoice } from './music.mjs';
+import { grid, star } from './score-art.mjs';
+import { guide } from './guide.mjs';
 
-const site=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const repo=path.resolve(site,'..');
-const origin='https://m-simplifier.github.io/aya-daw/';
-const github='https://github.com/M-simplifier/aya-daw';
-const download=`${github}/releases/latest/download/Aya-Windows-x64.zip`;
-const cabal=await readFile(path.join(repo,'aya.cabal'),'utf8');
-const version=cabal.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$/m)?.[1];
-if(!version)throw new Error('Could not read the Aya version from aya.cabal');
-const demoAssets=`${github}/releases/download/v${version}`;
-const esc=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const windows='<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M1 3.7 8.5 2.6v6.8H1zm8.6-1.3L19 1v8.4H9.6zM1 10.5h7.5v6.8L1 16.2zm8.6 0H19V19l-9.4-1.4z"/></svg>';
+const base = 'https://m-simplifier.github.io/aya-daw/';
+const repository = 'https://github.com/M-simplifier/aya-daw';
+const source = repository + '/blob/main/';
+const downloads = repository + '/releases/download/v' + version + '/';
+const release = repository + '/releases/tag/v' + version;
+const zip = downloads + 'Aya-Windows-x64.zip';
+const routes = ['', 'en/', 'developers/', 'en/developers/'];
+const esc = str => str.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const mark = `<svg viewBox="0 0 48 38" width="37" height="32" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M3 31L16 7L29 31L42 7M14 31L27 7L40 31"/></svg>`;
+const download = '<svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>';
+const arrow = '<span aria-hidden="true">↗</span>';
+const play = '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path class="start" d="M6 3v18l15-9Z"/><path class="pause" d="M5 4h5v16H5ZM14 4h5v16h-5Z"/></svg>';
+const track = (t, name, root, title, time = '') => `
+  <div class="player" data-player>
+    <audio preload="none" controls src="${root}assets/${name}.mp3" aria-label="${title}"></audio>
+    <div class="transport" hidden>
+      <button type="button" class="toggle" data-title="${title}" aria-label="${t('再生','Play')} · ${title}">${play}</button>
+      <div class="timeline">
+        <div class="track-title"><strong>${title}</strong><span class="clock">0:00${time}</span></div>
+        <input type="range" min="0" max="100" value="0" step=".1" disabled aria-label="${t('再生位置','Position')} · ${title}">
+      </div>
+    </div>
+    <p class="warning" role="status" hidden>${t('再生できません。','Playback failed.')} <a href="${root}assets/${name}.mp3" download>${t('MP3を保存','Download MP3')}</a></p>
+  </div>`;
 
-const content={
- ja:{
-  title:'Aya — 音型を育て、一曲を編む。',description:'規則で音型を作り、聴きながら変え、音符を直接直す。微分音、生成と手編集、編曲、WAV書出しをひとつにしたWindowsの音楽制作アプリ。MITライセンス。',
-  nav:['つくる','聴く','開発者向け','ダウンロード'],menu:'メニュー',skip:'本文へ',tagline:'音を編む',
-  heroEyebrow:'A LOCAL INSTRUMENT FOR MAKING MUSIC',heroTitle:'音型を育てる。<br><em>一曲を編む。</em>',
-  heroLead:'規則でリズムやフレーズを作り、聴きながら変え、気になる音符は直接直す。Ayaは、ひとつの音型を自分の曲に育てるための、Windows向け音楽制作アプリです。',
-  download:'Windows版をダウンロード',listen:'作例を聴く',release:`Windows x64 · v${version} · MIT / オープンソース`,
-  synthTrial:'4小節の作例「Fold and Bronze」では、同じシンセで歪んだベースと金属の鐘を作りました。プロジェクトをAyaで開き、ベースの「音色」で歪みを変えてみてください。',synthTrialWave:'作例のWAV',synthTrialProject:'編集用プロジェクトをダウンロード ↓',
-  heroFoot:'生成する。手で直す。並べて、一曲にする。',artAlt:'16個の拍と音符を、細い線が織物のようにつなぐ譜面のイメージ。',
-  studioTitle:'音型も、曲の流れも、同じ画面で。',studioCopy:'上で曲を組み立て、下で一音を直す。規則の結果も音符として見えるから、耳と手で確かめながら進められます。',studioCaption:'実際のAyaの制作画面。作例「硝子の潮」を開いた状態。',studioMeta:'19平均律 / 40小節 / Windows ネイティブ音声',studioAlt:'Ayaの実際の制作画面。トラックの時間軸、音型のピアノロール、和音を作る規則が並んでいる。',
-  workflowTitle:'思いついた音を、<br>その先まで。',workflowIntro:'繰り返しは、曲を育てる材料です。同じ音型を使い続けても、途中から独立させても。規則を試す手と、一音を選ぶ手を行き来できます。',
-  steps:[['規則で音型をつくる','16個の場所へ5音を散らす。音階の順に音を並べる。和音をつなぐ。まずは小さな種を作ります。'],['回して、裏返して、展開する','音型を回転・逆行・移調・伸縮し、別の表情を探します。同じ音型を使う配置には、変更がまとめて届きます。'],['音符を手に取り、曲にする','気に入った結果を「音符に確定」。一音の高さや長さを直し、音型を時間軸へ並べて、一曲へ仕上げます。']],
-  studyTitle:'PATTERN STUDY / 5 IN 16',studyLabel:'ブラウザーで動く操作の説明図 · 音は鳴りません',studyTabs:['1. 規則で作る','2. 回して変える','3. 音符を手で直す'],pulses:'鳴らす数',rotation:'ずらす数',reset:'説明図を最初に戻す',
-  tuningTitle:'1オクターブを、<br>19等分してみる。',tuningCopy:'いつもの12音の間にも、音を置けます。平均律の分割数、使う音階、基準周波数を選び、音の並びを探しましょう。音高は小数でも編集でき、12音に丸めずに演奏・書出しへ進みます。',tuningSub:'作例「硝子の潮」は、19平均律の7音の音階で作りました。違いを、ひとつの曲として聴けます。',tuningEquation:'1 step = 1200 / 19 ≈ 63.16 cents',tuningSmall:'19等分では、1段の間隔は約63.16セント。12平均律の半音は100セントです。',
-  listenEyebrow:'A REAL PIECE, MADE IN AYA',songJa:'硝子の潮',songEn:'Glass Tides',songCopy:'低い鼓動、繰り返す粒、ゆっくり巡る和音。その上を、小さな旋律が通ります。Ayaの内蔵音源と音型、19平均律、音量・音色の時間変化で作ったオリジナルの制作例です。',songMeta:['19平均律','40小節','1分37秒'],play:'この曲を聴く',seek:'曲の再生位置',songFoot:'Ayaのネイティブ音声エンジンで書き出した実際の音源を再生します。自動再生はしません。',songProject:'この曲のプロジェクトをダウンロード ↓',songOpenNote:'Ayaの「開く」から、このファイルを選べます。',songWav:'元のWAVを保存する（28 MB）',
-  ownershipTitle:'保存した曲は、<br>自分の手元に。',ownershipCopy:'アカウントも、制作中のネット接続もいりません。ダウンロードしたAyaを起動し、作り、保存する。WAV素材を読み込んだ曲も、素材ごとひとつのプロジェクトファイルに残せます。',
-  capabilities:[['音を作り、空間を整える','2つの発振器を組み合わせ、歪みや母音の響きを調整できます。グロウル、ベース、パッド、ベル、リード、撥弦、打楽器、WAV素材も使えます。'],['時間とともに、音を動かす','ワブルの速さ、位相変調、歪み、母音の位置、音量などを、点と線で描きます。トラックごとのミュート・ソロ、区間ループで、気になる場所を確かめられます。'],['続きを作り、音を渡す','元に戻す・やり直す、自動回復、素材を含む保存。仕上げはステレオWAVやトラック別WAVへ。MIDIファイルでも既存の制作環境と往復できます。']],
-  techTitle:'音符の規則から、1サンプルの計算まで。',techCopy:'作曲の規則、有理数の拍、検査した音声計画、実際の波形。通常のHaskell/GHCが音符の意味と音の計算を担います。仕組みを追い、変えたい人のための読み物を用意しました。',techLink:'Ayaの中を読む',
-  downloadTitle:'自分の音で、<br>試してみる。',downloadCopy:'付属の譜例を開いて、歪んだベースと鐘の音を確かめられます。空の曲から始めるときは「新規」を選びます。',downloadNote:'Windows x64向け。音声は48 kHz。現在の編集画面は日本語です。<br>Ayaの独自コードはMITライセンスで公開しています。',install:['ZIPを展開して、<code>Launch.cmd</code>を開きます。','ブラウザーに制作画面が開き、ローカルの音声エンジンにつながります。','曲を保存してから、<code>Close.cmd</code>でアプリを終了します。'],
-  faq:[['ブラウザーだけで使えますか？','制作画面にはブラウザーを使います。音を計算してデバイスへ送るのは、同じPCで動くネイティブのHaskellエンジンです。配布ZIPのLaunch.cmdから起動してください。'],['保存や書出しは、どんな形式ですか？','プロジェクトは.ayaファイルです。中身はJSONで、読み込んだWAV素材も含みます。音源は48 kHzステレオWAVとトラック別WAVに書き出せます。MIDIファイルの読込み・書出しも使えます。'],['プラグインや外部の録音機器は使えますか？','内蔵音源やWAV素材を、PCの鍵盤で演奏・録音できます。VST、ASIO、マイク録音、外部MIDI機器の自動接続には対応していません。MIDIファイルの微分音は、受信側のピッチベンド対応などに条件があります。'],['オフラインでも制作できますか？','ダウンロードして展開したあとは、アカウントやネット接続なしで制作できます。曲と素材は手元のプロジェクトに保存します。'],['ソースやライセンスはどこで読めますか？',`<a href="${github}">GitHubリポジトリ</a>で公開しています。Ayaの独自コードはMITライセンスです。同梱する依存ライブラリーには、それぞれのライセンスがあります。著作権表示・ライセンスと再配布時の情報は、配布ZIPと<a href="${github}/blob/main/THIRD-PARTY.md">依存ライブラリーの案内</a>、<a href="${github}/tree/main/licenses">licenses</a>を参照してください。`]],
-  footerDev:'開発者向け',footerLicense:'ライセンスと表示',footerRelease:'リリース一覧',footerText:'Aya — ひとつの音型を、自分の曲に。',footerNote:'Windows x64 · ローカル制作 · MIT',
- },
- en:{
-  title:'Aya — Grow a pattern. Make it your music.',description:'Generate a rhythm or phrase, transform it, then edit the notes by hand. A local Windows music studio for generative composition, free tuning and complete tracks. Open source under MIT.',
-  nav:['Make music','Listen','For developers','Download'],menu:'Menu',skip:'Skip to content',tagline:'Weave music',
-  heroEyebrow:'A LOCAL INSTRUMENT FOR MAKING MUSIC',heroTitle:'Grow a pattern.<br><em>Make it your music.</em>',
-  heroLead:'Generate a rhythm or phrase, turn it around, then move the notes you want to change. Arrange it into a complete piece in a local Windows studio.',
-  download:'Download for Windows',listen:'Hear a real piece',release:`Windows x64 · v${version} · Open source / MIT`,
-  synthTrial:'Fold and Bronze is a four-bar demo with a distorted bass and a metallic bell made in the same synth. Open the project in Aya, select the bass and change its fold setting in the Sound inspector.',synthTrialWave:'Download the demo WAV',synthTrialProject:'Download the editable project ↓',
-  heroFoot:'Generate. Shape the notes. Arrange the whole piece.',artAlt:'A study of sixteen steps and musical notes woven together with fine curved lines.',
-  studioTitle:'The whole arrangement. The individual note.',studioCopy:'Arrange above, edit below. The results of a rule appear as notes, so you can see what changes while you listen.',studioCaption:'The actual Aya editor, with the included piece Glass Tides open.',studioMeta:'19-EDO / 40 BARS / NATIVE WINDOWS AUDIO',studioAlt:'The actual Aya editor showing a multitrack arrangement, a piano roll and a chord-generating rule. Its interface currently uses Japanese labels.',
-  workflowTitle:'Follow an idea<br>past the first loop.',workflowIntro:'A repetition is material to work with. Keep several clips connected to one pattern, or make a copy independent when it needs to change. Move between shaping a rule and choosing a single note.',
-  steps:[['Begin with a small rule','Spread five hits across sixteen steps. Walk through a scale. Connect a chord progression. Start with a seed you can hear.'],['Turn it into a variation','Rotate, reverse, transpose or stretch the pattern. Changes reach every clip that shares it; independent copies can take their own direction.'],['Take the notes into your hands','Keep a phrase you like as editable notes. Move a note, change its length or velocity, then place your patterns along the timeline and finish a piece.']],
-  studyTitle:'PATTERN STUDY / 5 IN 16',studyLabel:'An illustrative browser interaction · no sound',studyTabs:['1. Make a rule','2. Rotate it','3. Edit the notes'],pulses:'Notes',rotation:'Rotation',reset:'Reset the illustration',
-  tuningTitle:'Try nineteen steps<br>to the octave.',tuningCopy:'There are places to put a note between the familiar twelve. Choose an equal division, a scale and a reference frequency. Edit fractional pitches and carry them into playback and export without rounding them to twelve notes.',tuningSub:'Glass Tides uses seven scale steps from nineteen equal divisions. Hear the idea as a complete piece below.',tuningEquation:'1 step = 1200 / 19 ≈ 63.16 cents',tuningSmall:'One step in 19-EDO is about 63.16 cents; a semitone in 12-EDO is 100 cents.',
-  listenEyebrow:'A REAL PIECE, MADE IN AYA',songJa:'硝子の潮',songEn:'Glass Tides',songCopy:'A low pulse, repeating particles, slowly changing chords. A small melody moves above them. This original example uses Aya’s instruments and patterns, nineteen-tone equal temperament, and changes in level and tone over time.',songMeta:['19-EDO','40 BARS','1:37'],play:'Play the piece',seek:'Playback position',songFoot:'This player presents an actual export from Aya’s native audio engine. It never starts automatically.',songProject:'Download the project for this piece ↓',songOpenNote:'Choose this file with Aya’s “開く” (Open) button.',songWav:'Download the original WAV (28 MB)',
-  ownershipTitle:'Keep the piece.<br>Keep it with you.',ownershipCopy:'No account or connection is needed while you compose. Open the downloaded app, make something and save it. Imported WAV material stays inside a single project file, ready for the next session.',
-  capabilities:[['Shape the sound and its space','Build a synth patch from two oscillators, phase modulation, wavefolding and moving formants. Add a growl, bass, pad, bell, lead, plucked sound, drum or imported WAV.'],['Give the arrangement movement','Draw changes in wobble speed, distortion, phase modulation, vowel position and level as points along the song. Use track mute, solo and section loops to work on the part that needs attention.'],['Come back to it. Send it out.','Undo and redo, automatic recovery, and projects with their samples included. Export a stereo WAV or individual track stems. Exchange MIDI files with other tools.']],
-  techTitle:'From a musical rule to the next sample.',techCopy:'Composing rules, rational beats, checked audio plans and actual waveforms. Ordinary Haskell/GHC handles both musical meaning and sample computation. Follow the path, inspect the source, and change how it works.',techLink:'Read inside Aya',
-  downloadTitle:'Make something<br>of your own.',downloadCopy:'Open the included synth demo to try the distorted bass and bell. Choose New to start with a blank project.',downloadNote:'Windows x64. Fixed 48 kHz audio. The editor currently uses Japanese labels.<br>Aya’s own code is available under the MIT license.',install:['Extract the ZIP and open <code>Launch.cmd</code>.','The editor opens in your browser and connects to the native audio engine on your PC.','Save your project, then use <code>Close.cmd</code> to exit the app.'],
-  faq:[['Does it run entirely in a browser?','The browser displays the editor. A native Haskell engine on the same PC computes the sound and sends it to the audio device. Start both using Launch.cmd in the download.'],['How do I save and export?','Save an .aya project: a JSON file that includes imported WAV assets. Export 48 kHz stereo WAVs and individual track stems. MIDI file import and export are also available.'],['Can I use plug-ins or external recording devices?','Play and record built-in sounds and imported WAV instruments with your PC keyboard. VST, ASIO, microphone recording and automatic external MIDI-device connection are not available. Microtonal MIDI exchange requires compatible pitch-bend handling at the receiving end.'],['Can I compose offline?','Yes. Once downloaded and extracted, the app needs neither an account nor an internet connection. Your project and imported audio stay in your local project file.'],['Where are the source and licenses?',`Read the <a href="${github}">GitHub repository</a>. Aya’s own code is MIT-licensed; bundled dependencies retain their own licenses. Copyright, license and redistribution information is included in the ZIP, the <a href="${github}/blob/main/THIRD-PARTY.md">third-party guide</a> and the <a href="${github}/tree/main/licenses">licenses directory</a>.`]],
-  footerDev:'For developers',footerLicense:'License & notices',footerRelease:'All releases',footerText:'Aya — a small pattern, made into your own piece.',footerNote:'WINDOWS X64 · LOCAL MUSIC MAKING · MIT',
- }
-};
+function home({t, root, assets, dev}) {
+  const jump = (at, time, caption) => `<button type="button" data-jump="${at}"><span>${time}</span> ${caption}</button>`;
+  const scenes = [
+    ['studio',t('編曲と音色','Arrangement'),t('『AURORA』の合唱パート。下のピアノロールで音符を、右のパネルで母音を調整します。','AURORA’s choir part, with its notes in the piano roll and vowel controls on the right.')],
+    ['ai','With AI',t('内蔵の例を使い、選んだ箇所だけを2半音高くした提案と原曲を比べます。','The built-in example compares the original with a proposal to raise one passage by two semitones.')],
+    ['mixer',t('ミキサー','Mixer'),t('合唱を二つの残響に送る量を、右のパネルで調整します。','The choir channel with separate send levels for two reverbs on the right.')]
+  ];
+  return `<main id="main">
+  <section class="cover" aria-labelledby="headline" id="listen">
+    <div class="wrap sleeve">
+      <div class="pitch">
+        <p class="tag">${t('Windows用のオープンソースDAW','Open-source music studio for Windows')} <span>/</span> v${version}</p>
+        <h1 id="headline">${t('鐘はいつ、<br>1拍目に戻る？','When does the bell<br>return to beat one?')}</h1>
+        <p class="lead">${t('Ayaで、4拍子の曲に八分音符13個おきに鳴る鐘を置きました。三つの音が再び小節の頭で鳴るはずの瞬間、歌声が旋律を引き継ぎます。','In Aya, we set a three-note chime to repeat every thirteen eighth notes in 4/4. Listen for the voice that takes over when the tune returns to the downbeat.')}</p>
+      </div>
+      <figure class="record">
+        ${star()}
+        <figcaption>${t('円は1小節。冒頭の鐘が鳴るたびに点が移ります。&amp; は裏拍です。','The dial tracks the opening chimes in one bar. &amp; marks an offbeat.')}</figcaption>
+      </figure>
+      <div class="recording">
+        ${track(t,'aurora',root,t('AURORA　十三番目の鐘','AURORA · The Thirteenth Chime'))}
+        <div class="cue" hidden>
+          ${jump(0,'0:00',t('鐘','Chime'))}${jump(firstVoice-2.6,'0:18.2',t('歌の直前','Voice'))}${jump(154.6,'2:34.6',t('最後の鐘','Final chimes'))}
+        </div>
+        <div class="files">
+          <a href="${downloads}aurora.aya">${download} ${t('編集用ファイル','Edit in Aya')} <span>.aya</span></a>
+          <a href="${assets}aurora.score.json" download>${t('譜面','Score')} JSON</a>
+          <a href="${downloads}aurora.wav">WAV <span>24 bit</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
 
-function header(lang,{developer=false}={}){
- const c=content[lang],home=developer?'../':'./',dev=developer?'./':'developers/',other=developer?(lang==='ja'?'../en/developers/':'../../developers/'):(lang==='ja'?'en/':'../');
- return `<a class="skip-link" href="#main">${c.skip}</a><header class="site-header"><div class="header-inner"><a class="wordmark" href="${home}" aria-label="Aya"><span>Aya</span><small>${c.tagline}</small></a><button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">${c.menu}</button><nav class="nav" id="site-nav" aria-label="${lang==='ja'?'メインナビゲーション':'Main navigation'}"><a href="${home}#make">${c.nav[0]}</a><a href="${home}#listen">${c.nav[1]}</a><a href="${dev}" ${developer?'aria-current="page"':''}>${c.nav[2]}</a><a class="nav-download" href="${home}#download">${c.nav[3]} ↓</a></nav><div class="locale" aria-label="Language">${lang==='ja'?`<span aria-current="page">JA</span><span class="slash">/</span><a href="${other}" lang="en" hreflang="en">EN</a>`:`<a href="${other}" lang="ja" hreflang="ja">JA</a><span class="slash">/</span><span aria-current="page">EN</span>`}</div></div></header>`;
-}
-function footer(lang,{developer=false}={}){
- const c=content[lang],home=developer?'../':'./',dev=developer?'./':'developers/';
- return `<footer class="site-footer"><div class="wrap"><div class="footer-top"><a class="wordmark" href="${home}"><span>Aya</span><small>${c.tagline}</small></a><nav class="footer-links" aria-label="${lang==='ja'?'フッター':'Footer'}"><a href="${dev}">${c.footerDev}</a><a href="${github}">GitHub ↗</a><a href="${github}/releases">${c.footerRelease}</a><a href="${github}/blob/main/LICENSE">MIT</a><a href="${github}/blob/main/THIRD-PARTY.md">${c.footerLicense}</a></nav></div><div class="footer-bottom"><p>${c.footerText}<br>© 2026 Aya contributors. <a href="${github}/blob/main/LICENSE">MIT License</a>.</p><span>${c.footerNote}</span></div></div></footer>`;
-}
-function head(lang,{title,description,developer=false}={}){
- const prefix=developer?(lang==='ja'?'../':'../../'):(lang==='ja'?'':'../');
- const route=developer?(lang==='ja'?'developers/':'en/developers/'):(lang==='ja'?'':'en/');
- const ja=developer?'developers/':'',en=developer?'en/developers/':'en/';
- return `<!doctype html>\n<html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}"><meta name="theme-color" content="#f2efe3"><link rel="canonical" href="${origin+route}"><link rel="alternate" hreflang="ja" href="${origin+ja}"><link rel="alternate" hreflang="en" href="${origin+en}"><link rel="alternate" hreflang="x-default" href="${origin+ja}"><meta property="og:type" content="website"><meta property="og:site_name" content="Aya"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}"><meta property="og:url" content="${origin+route}"><meta property="og:locale" content="${lang==='ja'?'ja_JP':'en_US'}"><meta property="og:locale:alternate" content="${lang==='ja'?'en_US':'ja_JP'}"><meta property="og:image" content="${origin}assets/aya-studio.jpg"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="800"><meta property="og:image:alt" content="${esc(content[lang].studioAlt)}"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="${prefix}assets/mark.svg" type="image/svg+xml"><link rel="stylesheet" href="${prefix}style.css"><script src="${prefix}main.js" defer></script></head>`;
-}
-function tuningArt(){
- const points=Array.from({length:19},(_,i)=>{const angle=i*Math.PI*2/19-Math.PI/2;return {x:250+183*Math.cos(angle),y:220+183*Math.sin(angle),i};});
- const scale=new Set([0,3,5,8,11,13,16]);
- return `<div class="tuning-art" aria-hidden="true"><span class="nineteen">19</span><svg viewBox="0 0 500 440"><circle cx="250" cy="220" r="183" fill="none" stroke="#aeb59d" stroke-width=".7"/><circle cx="250" cy="220" r="144" fill="none" stroke="#c4c8b6" stroke-width=".5"/>${points.map(p=>`<line x1="250" y1="220" x2="${p.x}" y2="${p.y}" stroke="#c1c5b1" stroke-width=".45"/><circle cx="${p.x}" cy="${p.y}" r="${scale.has(p.i)?6:2.5}" fill="${scale.has(p.i)?'#a87d39':'#9da78b'}"/>`).join('')}<path d="M250 37Q400 188 284 400Q200 350 70 188Q110 100 250 37" fill="none" stroke="#a87d39" stroke-width="1.3" opacity=".45"/><text x="250" y="430" text-anchor="middle" fill="#8b937c" font-family="monospace" font-size="9" letter-spacing="3">19 EQUAL DIVISIONS · 7 SCALE STEPS</text></svg></div>`;
-}
-function mainPage(lang){
- const c=content[lang],a=lang==='ja'?'assets/':'../assets/';
- return `${head(lang,c)}<body>${header(lang)}<main id="main"><section class="hero"><div class="wrap"><div class="hero-inner"><div class="hero-copy"><p class="eyebrow">${c.heroEyebrow}</p><h1>${c.heroTitle}</h1><p class="hero-lead">${c.heroLead}</p><div class="hero-actions"><a class="button" href="${download}">${windows}${c.download}<span aria-hidden="true">↓</span></a><a class="text-link" href="#listen" data-listen>${c.listen}</a></div><p class="release-meta">${c.release}</p></div><figure class="hero-art"><img src="${a}pattern-weave.svg" width="640" height="600" alt="${c.artAlt}" fetchpriority="high"><figcaption>PATTERN No. 01 — A STUDY IN REPETITION</figcaption></figure></div><div class="hero-foot"><span>${c.heroFoot}</span><span class="motif" aria-hidden="true">∿</span><span>COMPOSE / TRANSFORM / ARRANGE</span></div></div></section>
- <section class="studio-section" aria-labelledby="studio-title"><div class="wrap"><div class="section-topline"><div><p class="eyebrow">THE INSTRUMENT</p><h2 id="studio-title">${c.studioTitle}</h2></div><p>${c.studioCopy}</p></div><figure><div class="studio-frame"><img src="${a}aya-studio.jpg" width="1280" height="800" alt="${c.studioAlt}" loading="lazy"></div><figcaption class="studio-caption"><span>${c.studioCaption}</span><span>${c.studioMeta}</span></figcaption></figure></div></section>
- <section id="make" class="workflow-section"><div class="wrap"><div class="section-heading"><div><p class="eyebrow">01 / A PATTERN BECOMES A PIECE</p><h2>${c.workflowTitle}</h2></div><p class="intro">${c.workflowIntro}</p></div><div class="process-strip">${c.steps.map(([title,text],i)=>`<div class="process-step"><span class="index-number">0${i+1}</span><h3>${title}</h3><p>${text}</p></div>`).join('')}</div><div class="pattern-study"><div class="study-head"><h3>${c.studyTitle}</h3><span>${c.studyLabel}</span></div><div class="study-tabs" role="group" aria-label="${lang==='ja'?'操作の段階':'Illustration stages'}">${['seed','rotate','manual'].map((phase,i)=>`<button type="button" data-study-phase="${phase}" aria-pressed="${i===0}">${c.studyTabs[i]}</button>`).join('')}</div><div id="sequence" class="sequence" aria-label="${lang==='ja'?'16個の場所に音符を置く説明図':'An illustration of notes in sixteen steps'}"></div><div class="study-bottom"><div class="study-controls"><label>${c.pulses}<input id="study-pulses" type="range" min="1" max="16" value="5"><output id="pulses-value">5</output></label><label>${c.rotation}<input id="study-rotation" type="range" min="0" max="15" value="0" disabled><output id="rotation-value">0</output></label><span class="index-number" id="study-count">5 / 16</span></div><p id="study-explanation" class="study-explanation" aria-live="polite"></p></div><button type="button" id="study-reset" class="study-reset">${c.reset} ↺</button></div></div></section>
- <section class="tuning-section"><div class="wrap tuning-inner">${tuningArt()}<div class="tuning-copy"><p class="eyebrow">02 / ROOM BETWEEN THE NOTES</p><h2>${c.tuningTitle}</h2><p>${c.tuningCopy}</p><p>${c.tuningSub}</p><div class="tuning-example">${c.tuningEquation}<small>${c.tuningSmall}</small></div></div></div></section>
- <section class="listening-section" id="listen"><div class="wrap"><p class="eyebrow">${c.listenEyebrow}</p><div class="song-intro"><div><div class="song-title-ja" lang="ja">${c.songJa}</div><h2 class="song-title-en" lang="en">${c.songEn}</h2><div class="song-meta">${c.songMeta.map(item=>`<span>${item}</span>`).join('')}</div></div><p>${c.songCopy}</p></div><img class="waveform" src="${a}glass-tides-wave.svg" alt="" width="1200" height="100" loading="lazy"><audio id="example-audio" class="native-audio" preload="none" src="${a}glass-tides.wav"></audio><div class="audio-control-row"><button type="button" class="listen-toggle" id="listen-toggle" aria-pressed="false"><span class="listen-symbol" aria-hidden="true">▶</span><span class="listen-label">${c.play}</span></button><input class="audio-seek" id="audio-seek" type="range" min="0" max="97.27225" step="0.05" value="0" aria-label="${c.seek}"><span class="audio-time" id="audio-time">0:00 / 1:37</span></div><p id="audio-error" class="audio-error" role="status" hidden></p><div class="song-footer"><p>${c.songFoot}<br><a href="${a}glass-tides.wav" download="Glass-Tides.wav">${c.songWav}</a></p><div class="song-project-link"><a href="${a}glass-tides.aya.json" download="glass-tides.aya.json">${c.songProject}</a><small>${c.songOpenNote}</small></div></div><div class="song-footer"><p>${c.synthTrial}<br><a href="${demoAssets}/Fold-and-Bronze.wav">${c.synthTrialWave}</a></p><div class="song-project-link"><a href="${demoAssets}/fold-and-bronze.aya">${c.synthTrialProject}</a></div></div><noscript><p class="audio-noscript"><audio controls preload="none" src="${a}glass-tides.wav"></audio></p></noscript></div></section>
- <section class="ownership-section"><div class="wrap ownership-grid"><div><p class="eyebrow">03 / A COMPLETE LOCAL WORKFLOW</p><h2>${c.ownershipTitle}</h2><p class="prose">${c.ownershipCopy}</p><div class="file-score" aria-hidden="true"><div class="file-glyph">.aya</div><span>→</span><div class="file-glyph">.wav</div><span>+</span><div class="file-glyph">stems</div><span>/ MIDI</span></div></div><ul class="capability-lines">${c.capabilities.map(([title,text])=>`<li><strong>${title}</strong><p>${text}</p></li>`).join('')}</ul></div></section>
- <section class="technical-invitation"><div class="wrap technical-inner"><div class="lambda-mark" aria-hidden="true">λ</div><div><p class="eyebrow">FOR THE CURIOUS / FOR DEVELOPERS</p><h2>${c.techTitle}</h2><p>${c.techCopy}</p></div><a class="text-link" href="developers/">${c.techLink}</a></div></section>
- <section class="download-section" id="download"><div class="wrap download-grid"><div><p class="eyebrow">AYA ${version} / WINDOWS X64</p><h2>${c.downloadTitle}</h2><p class="download-copy">${c.downloadCopy}</p><a class="button" href="${download}">${windows}${c.download}<span aria-hidden="true">↓</span></a><p class="download-note">${c.downloadNote}</p><ol class="install-steps">${c.install.map((step,i)=>`<li><span>0${i+1}</span><div>${step}</div></li>`).join('')}</ol></div><div class="faq">${c.faq.map(([question,answer])=>`<details><summary>${question}</summary><p>${answer}</p></details>`).join('')}</div></div></section></main>${footer(lang)}<script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org','@type':'SoftwareApplication',name:'Aya',applicationCategory:'MultimediaApplication',operatingSystem:'Windows x64',softwareVersion:version,url:origin,license:`${github}/blob/main/LICENSE`,downloadUrl:download,offers:{'@type':'Offer',price:'0',priceCurrency:'USD'}}).replace(/</g,'\\u003c')}</script></body></html>`;
+  <section class="experiment wrap" id="experiment" aria-labelledby="compare">
+    <div class="note">
+      <p class="tag">01 <span>/</span> ${t('聴き比べ','Listening study')}</p>
+      <h2 id="compare">${t('鐘を鳴らす間隔を<br>変えてみる。','What if the bell<br>comes in sooner?')}</h2>
+      <p>${t('Ayaでは、音型の長さを小節の途中で区切れます。『AURORA』の冒頭と同じ三音を、低音とドラムに重ねました。八分音符をいくつ数えてから、また鐘を鳴らしますか。','In Aya, a pattern can end in the middle of a bar. Here are the three notes that open AURORA over a simple bass and drum part. How many eighth notes should go by before they repeat?')}</p>
+      <p>${t('低音が1拍目の目印です。16個ならいつも一緒。13個にすると、鐘は表も裏もすべての位置で鳴り始めます。','The bass marks beat one. With sixteen eighth notes the chime always starts on the bass. With thirteen, it visits every beat and every offbeat.')}</p>
+      <a class="text-link" href="${dev}#math">${t('13個ですべての拍を通る理由','See why thirteen works')} ${arrow}</a>
+    </div>
+    ${comparison(t, root, assets)}
+  </section>
+
+  <section class="studio" id="studio" aria-labelledby="session-title">
+    <div class="wrap">
+      <p class="tag">02 <span>/</span> ${t('Ayaで作曲する','Inside the studio')}</p>
+      <div class="headline-pair">
+        <h2 id="session-title">${t('一度だけ、音を変える。','Change one note, just once.')}</h2>
+        <p>${t('同じ音型が何度も流れる曲で、3回目の最後の音だけを少し高くしたい。元の音型を直せば全部が変わります。Ayaなら、演奏する順に並んだ音符から、その一音だけを選んで直せます。','Say you want to raise the last note of the third repeat by a fraction of a semitone. Editing the shared pattern would change every repeat. In Aya, you can pick out one occurrence and change it on its own.')}</p>
+      </div>
+      <figure class="capture">
+        <div class="views" role="group" aria-label="${t('Ayaの制作画面','Aya screenshots')}">
+          ${scenes.map(([id,title,alt],i) => `<a href="${assets}aya-${id}.jpg" data-caption="${alt}" aria-current="${i===0}">${title}</a>`).join('')}
+        </div>
+        <a class="full" href="${assets}aya-studio.jpg" aria-label="${t('制作画面を原寸で見る','Open full-size screenshot')}"><img src="${assets}aya-studio.jpg" width="1600" height="1000" loading="lazy" alt="${scenes[0][2]}"></a>
+        <figcaption><span aria-live="polite">${scenes[0][2]}</span><a class="full" href="${assets}aya-studio.jpg">${t('拡大','Full size')} ${arrow}</a></figcaption>
+      </figure>
+      <div class="essays">
+        <article>
+          <h3>${t('音の高さも、音色も。','Between the keys')}</h3>
+          <p>${t('半音の間も使えます。たとえば譜面に60.25と書くと、ドより25セント高い音になります。音の立ち上がりや余韻、母音の響きも調整できます。','Set the pitch to 60.25 to hear a note 25 cents above middle C. Shape the attack and release, then draw out the vowel sounds of a synthesizer.')}</p>
+          <a href="${source}docs/instruments.md">${t('合唱、弦、ガラスの音作り','Choir, strings and glass')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('AIに頼む範囲を決める。','Give an AI a part to edit')}</h3>
+          <p>${t('「With AI」で1小節を選び、依頼文と譜面をコピー。好きなAIに渡し、返ってきた提案を貼り付けます。前後を含めて聴き比べ、気に入ったら採用します。','Select one bar in With AI. Copy the request and score to an AI tool of your choice, then paste its proposal back into Aya. Compare both versions in context before you decide.')}</p>
+          <a href="${dev}#edit">${t('一音だけ変えた曲を聴く','Hear a one-note edit')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('出来事をリズムにする。','Play a memory back')}</h3>
+          <p>${t('ゲームで跳んだ瞬間を記録しておく。その間隔を別の楽器で繰り返せば、遊び方によって違うリズムの曲ができます。','Log the moments a player jumps in a game. Have another instrument repeat the timing of those jumps to make a different arrangement for each run.')}</p>
+          <a href="${dev}#events">${t('二つの演奏を聴く','Hear both arrangements')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('映像の一瞬に合わせる。','Score a cut')}</h3>
+          <p>${t('「映像」で動画と環境音を開き、場面が切り替わる時刻に印をつけます。小節の頭でぴたりと音が鳴るように、拍と秒の対応を決められます。','Open a local video and ambience track in 映像 (Film). Mark a scene change in seconds and tie a musical downbeat to that exact moment.')}</p>
+          <a href="${source}docs/film.md">${t('映像と曲を合わせる手順','Working with picture')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('旋律に場所を空ける。','Make room for the melody')}</h3>
+          <p>${t('伴奏に歌声が埋もれたら、歌が鳴る間だけ、伴奏の一部の周波数帯を抑えます。二つの音に同じ残響をかけて、同じ部屋で鳴らすこともできます。','If the lead gets buried, turn down a band of the backing part only while the lead sings. Send both tracks to the same reverb to place them in one room.')}</p>
+          <a href="${source}docs/mixer.md">${t('ミキサーの設定例','Mixer recipe')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('余韻ごとループにする。','Keep the tail in the loop')}</h3>
+          <p>${t('ゲームに使う短い曲なら、終わりの余韻を先頭に重ねて、ちょうど指定した長さのWAVに。楽器ごとに分けた音声も書き出せます。','For a game loop, fold the ring of the last note into the start of a WAV of exactly the chosen length. Export individual tracks when you need separate layers.')}</p>
+          <a href="${source}docs/export.md">${t('書き出しの指定方法','Export settings')} ${arrow}</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap getting" id="start" aria-labelledby="start-title">
+    <div>
+      <p class="tag">03 <span>/</span> ${t('ダウンロード','Get started')}</p>
+      <h2 id="start-title">${t('自分の手で鳴らす。','Make it yours.')}</h2>
+      <a class="button" href="${zip}">${download} ${t('Windows版をダウンロード','Download for Windows')}</a>
+      <p class="small">v${version} · Windows x64 · ZIP · <a href="${release}">${t('リリース情報','Release notes')}</a></p>
+      <p class="small">${t('操作画面は日本語です。音声出力は WASAPI、48 kHz ステレオです。','The editor is in Japanese. Audio output uses WASAPI at 48 kHz stereo.')}</p>
+    </div>
+    <ol>
+      <li><h3>${t('フォルダーごと展開する','Extract the whole ZIP')}</h3><p>${t('書き込みできる場所に展開し、<code>Launch.cmd</code> をダブルクリックします。ブラウザーに制作画面が開きます。音を鳴らすのはPC上で動く専用のプログラムです。','Extract it to a writable folder. Double-click <code>Launch.cmd</code> to open the editor in your browser. A separate program on your PC plays the music.')}</p></li>
+      <li><h3>${t('『AURORA』を開く','Open AURORA')}</h3><p>${t('「AURORA」を押して開き、「再生」で聴きます。上の色のついた部分を選ぶと、下の鍵盤に音符が並びます。譜面のJSONを使う場合は、','Select AURORA, then press 再生 (Play). Pick a colored clip to see its notes in the piano roll below. To start from a JSON score instead, use the ')}<a href="${dev}#build">${t('コマンドで変換','score compiler')}</a>${t('してください。','.')}</p></li>
+      <li><h3>${t('編集を残す','Keep your changes')}</h3><p>${t('「保存」で次に編集する .aya を、「書き出す」で聴くためのWAVを作ります。終了するときは、保存してから <code>Close.cmd</code> を実行します。','Use 保存 (Save) to keep an editable .aya and 書き出す (Export) to make a WAV for listening. After saving, run <code>Close.cmd</code> to quit.')}</p></li>
+    </ol>
+  </section>
+</main>`;
 }
 
-async function buildAssets(){
- await mkdir(path.join(site,'assets'),{recursive:true});
- const image=path.join(site,'assets/aya-studio.jpg');
- await readFile(image);
- // The full render is already tracked here; local ignored export folders are
- // not inputs to site maintenance or source-only CI.
- const wav=await readFile(path.join(site,'assets/glass-tides.wav'));
- const {format,data,frames,durationSeconds}=verifyOriginalRender(wav);
- const projectBytes=await readFile(path.join(repo,'examples/glass-tides.aya.json'));
- verifyOriginalProject(projectBytes);
- await copyFile(path.join(repo,'examples/glass-tides.aya.json'),path.join(site,'assets/glass-tides.aya.json'));
- const bins=400,columns=[];
- for(let bin=0;bin<bins;bin++){let peak=0;const from=Math.floor(bin*frames/bins),to=Math.floor((bin+1)*frames/bins);for(let frame=from;frame<to;frame+=24){const at=data.offset+frame*6;peak=Math.max(peak,Math.abs(wav.readIntLE(at,3)/8388608),Math.abs(wav.readIntLE(at+3,3)/8388608));}columns.push(`<path d="M${bin*3+1.5} ${50-peak*45}v${Math.max(1,peak*90)}"/>`);}
- await writeFile(path.join(site,'assets/glass-tides-wave.svg'),`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 100"><g stroke="#c9b77d" stroke-width="1.3" opacity=".9">${columns.join('')}</g><path d="M0 50H1200" stroke="#c9b77d" opacity=".13"/></svg>`);
- const art=[];
- for(let i=0;i<19;i++){const x=70+i*25;art.push(`<path d="M${x} 90C${x+185} ${160+i*3},${520-i*3} ${300+i*4},${570-i*23} 510" fill="none" stroke="${i%3===0?'#a87d39':'#aab29a'}" stroke-width="${i%3===0?1.05:.55}" opacity="${i%3===0?.66:.48}"/>`);}
- for(let i=0;i<16;i++){const x=90+i*27.5,hit=(i*5)%16<5;art.push(`<path d="M${x} 105V460" stroke="#bfc4b0" stroke-width=".6" opacity=".4"/><circle cx="${x}" cy="105" r="${hit?4.5:1.5}" fill="${hit?'#a87d39':'#9daa8c'}"/>`);if(hit)art.push(`<rect x="${x}" y="${333+(i%4)*21}" width="39" height="8" fill="#a98a4b" opacity=".75"/>`);}
- for(let i=0;i<9;i++)art.push(`<path d="M65 ${305+i*21}H555" stroke="#b9bfaa" stroke-width=".6" opacity=".5"/>`);
- await writeFile(path.join(site,'assets/pattern-weave.svg'),`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 600"><circle cx="320" cy="287" r="226" fill="#e9e6d5" opacity=".62"/><circle cx="320" cy="287" r="226" fill="none" stroke="#adb69c" stroke-width=".6"/><circle cx="320" cy="287" r="213" fill="none" stroke="#b7bea9" stroke-width=".45" opacity=".5"/>${art.join('')}<path d="M80 545H550" stroke="#9fa98f" stroke-width=".7"/><text x="80" y="565" font-family="monospace" font-size="8" letter-spacing="2" fill="#7e8b6d">16 STEPS</text><text x="550" y="565" text-anchor="end" font-family="monospace" font-size="8" letter-spacing="2" fill="#a87d39">5 NOTES · INFINITE DIRECTIONS</text></svg>`);
- await writeFile(path.join(site,'assets/media-sources.json'),JSON.stringify({screenshot:{file:'aya-studio.jpg',description:'Unmodified actual Aya editor capture; Glass Tides open, native audio connected;2026-10-30',sha256:sha256(await readFile(image))},audio:{file:'glass-tides.wav',sourceProject:'examples/glass-tides.aya.json',description:'Original Aya native-engine full render, tracked in site/assets; no browser synthesis or third-party music',sha256:sha256(wav),durationSeconds,...format},waveform:{file:'glass-tides-wave.svg',source:'site/assets/glass-tides.wav',description:'Peak envelope derived from the original stereo WAV'},art:{file:'pattern-weave.svg',description:'Original programmatically drawn score study, illustrative'},project:{file:'glass-tides.aya.json',source:'examples/glass-tides.aya.json',sha256:sha256(projectBytes)}},null,2));
+export function comparison(t, root, assets) {
+  const choicesHTML = choices.map(n => `<button type="button" aria-pressed="${n===13}" data-period="${n}">${n} <small>${t('個','♪')}</small></button>`).join('');
+  const info = n => {
+    const count = circuit(n).length, bars = count*n/8;
+    return t(`始まりは${count}か所。${bars}小節で一巡します。`,
+      `${count} starting ${count===1?'position':'positions'}. Back on beat one after ${bars} bars.`);
+  };
+  const panels = choices.map(n => `<figure data-study="${n}" class="example">
+    <figcaption>${t(`八分音符${n}個分`,`${n} eighth notes`)} · ${n/2} ${t('拍','beats')}</figcaption>
+    ${grid(n)}
+    <p class="insight">${info(n)}</p>
+    ${track(t,'chime-'+n,root,t(`鐘とリズム隊 · ${n}個`,`Chime &amp; rhythm · ${n}`))}
+    <div class="mini-files"><span>150 BPM · 4/4</span><a href="${assets}chime-${n}.score.json" download>${download} ${t('この譜面を保存','Download score')}</a></div>
+  </figure>`).join('');
+  return `<div class="study" data-comparison>
+    <div class="period" hidden role="group" aria-label="${t('鐘の間隔を八分音符の数で選ぶ','Chime interval in eighth notes')}">${choicesHTML}</div>
+    <p class="explain">${t('1行が鐘の1回分です。点は最初の音が鳴る拍を示します。','Each row is one chime. The dot shows where its first note falls.')}</p>
+    <div class="sr" role="status"></div>
+    ${panels}
+  </div>`;
 }
 
-await buildAssets();
-for(const lang of ['ja','en']){const folder=lang==='ja'?site:path.join(site,'en');await mkdir(folder,{recursive:true});await writeFile(path.join(folder,'index.html'),mainPage(lang));}
-await writeFile(path.join(site,'robots.txt'),`User-agent: *\nAllow: /\nSitemap: ${origin}sitemap.xml\n`);
-await writeFile(path.join(site,'sitemap.xml'),`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['','en/','developers/','en/developers/'].map(route=>`<url><loc>${origin+route}</loc></url>`).join('')}</urlset>`);
-console.log('Built Japanese/English main pages and original media.');
+function page(route) {
+  const isJa = !route.startsWith('en/'), technical = route.endsWith('developers/');
+  const lang = isJa?'ja':'en';
+  const t = (ja,en) => isJa?ja:en;
+  const root = route ? '../'.repeat(route.split('/').length-1) : './';
+  const assets = root+'assets/';
+  const musician = root + (isJa?'':'en/');
+  const dev = musician + 'developers/';
+  const peer = root + (isJa?'en/':'') + (technical?'developers/':'');
+  const section = technical?'developers/':'';
+  const title = technical ? t('Aya 開発者ガイド | 13の周期とHaskellの音声処理','Aya for developers | From thirteen eighth notes to Haskell audio')
+   : t('Aya | Windowsで作曲するオープンソースのDAW','Aya | Open-source music studio for Windows');
+  const description = technical
+    ? t('Ayaで書いた三音が、Haskellのコードでどのように演奏時刻と周波数に変わるかを追います。譜面のビルド、音符を指定した変更案、イベントから編曲する手順も試せます。','Follow a three-note phrase through Aya’s Haskell compiler and audio engine. Build an editable score, check a proposed edit and turn game events into a playable arrangement.')
+    : t('AyaはWindowsで動くオープンソースの音楽制作ソフトです。繰り返す音型や微分音で作曲し、曲をWAVに書き出せます。オリジナル曲『AURORA』を聴いて譜面を開けます。','Compose with repeating patterns and microtones in Aya, a free, open-source music studio for Windows. Listen to AURORA, change the timing of a chime and download its score.');
+  const context = {t, root, musician, dev, assets, source, version, repository, comparison, track, esc, arrow};
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${title}</title>
+  <meta name="description" content="${description}">
+  <link rel="canonical" href="${base+route}">
+  <link rel="alternate" hreflang="ja" href="${base+section}">
+  <link rel="alternate" hreflang="en" href="${base+'en/'+section}">
+  <link rel="alternate" hreflang="x-default" href="${base+section}">
+  <meta property="og:url" content="${base+route}">
+  <meta property="og:title" content="${title}">
+  <meta property="og:type" content="website">
+  <meta property="og:description" content="${description}">
+  <meta property="og:image" content="${base}assets/aya-studio.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#11182d">
+  <link rel="icon" href="${assets}mark.svg">
+  <link rel="stylesheet" href="${root}style.css">
+  <script defer src="${root}main.js"></script>
+  <script type="application/ld+json">${JSON.stringify({'@context':'https://schema.org','@type':'SoftwareApplication',name:'Aya',softwareVersion:version,applicationCategory:'MultimediaApplication',operatingSystem:'Windows x64',downloadUrl:zip,url:base})}</script>
+</head>
+<body class="${technical?'technical':'music'}">
+<a class="skip-link" href="#main">${t('本文へ','Skip to content')}</a>
+<header class="masthead">
+  <div class="wrap">
+    <a class="brand" href="${musician}" aria-label="Aya">${mark}Aya</a>
+    <nav aria-label="${t('メイン','Main')}">
+      <a href="${musician}"${technical?'':' aria-current="page"'}>${t('音楽をつくる','Musicians')}</a>
+      <a href="${dev}"${technical?' aria-current="page"':''}>${t('開発者向け','Developers')}</a>
+    </nav>
+    <a class="language" lang="${t('en','ja')}" hreflang="${t('en','ja')}" href="${peer}">${t('English','日本語')}</a>
+    <a class="button compact" href="${musician}#start">${download} ${t('ダウンロード','Download')}</a>
+  </div>
+</header>
+${technical?guide(context):home(context)}
+<footer>
+  <div class="wrap">
+    <a class="brand" href="${musician}">${mark}Aya</a>
+    <div class="foot-links">
+      <a href="${dev}">${t('開発者ガイド','Developer guide')}</a>
+      <a href="${repository}">GitHub ${arrow}</a>
+      <a href="${source}LICENSE">${t('Ayaのコード（MIT）','Aya code (MIT)')}</a>
+      <a href="${source}THIRD-PARTY.md">${t('同梱ソフトウェアのライセンス','Third-party notices')}</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
+`;
+}
 
-export {head,header,footer,content,site,repo,github,origin,esc};
+export function pages() {
+  return routes.map(route => ({route, name:route+'index.html', html:page(route).replace(/[ \t]+$/gm,'')}));
+}
+if (path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  for (const {name,html} of pages()) writeFileSync(path.join(site,name), html);
+}

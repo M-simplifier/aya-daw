@@ -1,85 +1,170 @@
-const locale=document.documentElement.lang==='en'?'en':'ja';
-const copy=locale==='en'?{
-  play:'Play the piece',pause:'Pause',audioError:'Playback could not start. Use the WAV link below to listen.',
-  notes:n=>`${n} notes in 16 steps`,seed:'Change the number of notes. The rhythm spreads them as evenly as possible.',
-  rotate:'Move the rhythm around its cycle. The spacing between its notes stays intact.',
-  manual:'The notes are now independent. Press a coloured note to change its pitch; the other notes stay in place.',
-  note:n=>`Change pitch of note ${n}`,menu:'Menu',close:'Close menu',
-}: {
-  play:'この曲を聴く',pause:'一時停止',audioError:'再生を始められませんでした。下のWAVリンクから音源を開けます。',
-  notes:n=>`16分割に${n}音`,seed:'鳴らす数を変えると、音をなるべく均等に散らしたリズムになります。',
-  rotate:'音の間隔を保ったまま、リズムを周期の中でずらします。',
-  manual:'音符に確定した状態です。色のついた音符を押すと、その一音の高さだけが変わります。',
-  note:n=>`音符${n}の高さを変える`,menu:'メニュー',close:'メニューを閉じる',
-};
+'use strict';
 
-const navToggle=document.querySelector('.nav-toggle'),nav=document.querySelector('.nav');
-navToggle?.addEventListener('click',()=>{
-  const open=nav.classList.toggle('open');navToggle.setAttribute('aria-expanded',String(open));navToggle.textContent=open?copy.close:copy.menu;
-});
-nav?.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>{nav.classList.remove('open');navToggle?.setAttribute('aria-expanded','false');if(navToggle)navToggle.textContent=copy.menu;}));
+// The browser plays files only. Aya rendered every preview offline.
+(() => {
+  const japanese = document.documentElement.lang === 'ja';
+  const t = (ja,en) => japanese ? ja : en;
+  const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0');
+  const players = new Map();
+  const all = (root,selector) => Array.from(root.querySelectorAll(selector));
+  const elapsed = seconds => {
+    const min = Math.floor(seconds/60), sec = Math.floor(seconds%60);
+    return t(`${min}分${sec}秒`,`${min} min ${sec} s`);
+  };
 
-const audio=document.querySelector('#example-audio'),play=document.querySelector('#listen-toggle'),seek=document.querySelector('#audio-seek'),time=document.querySelector('#audio-time');
-function clock(seconds){if(!Number.isFinite(seconds))return '0:00';return `${Math.floor(seconds/60)}:${String(Math.floor(seconds%60)).padStart(2,'0')}`;}
-function updateAudio(){
-  if(!audio)return;
-  const playing=!audio.paused&&!audio.ended;
-  if(play){play.querySelector('.listen-symbol').textContent=playing?'Ⅱ':'▶';play.querySelector('.listen-label').textContent=playing?copy.pause:copy.play;play.setAttribute('aria-pressed',String(playing));}
-  if(seek&&Number.isFinite(audio.duration)){seek.max=audio.duration;if(document.activeElement!==seek)seek.value=audio.currentTime;}
-  if(time)time.textContent=`${clock(audio.currentTime)} / ${clock(Number.isFinite(audio.duration)?audio.duration:97.27225)}`;
-}
-async function playAudio(){
-  if(!audio)return;
-  const error=document.querySelector('#audio-error');if(error)error.hidden=true;
-  try{await audio.play();}catch{if(error){error.textContent=copy.audioError;error.hidden=false;}}updateAudio();
-}
-if(audio){
-  audio.volume=.65;
-  for(const event of ['play','pause','timeupdate','ended','loadedmetadata','durationchange'])audio.addEventListener(event,updateAudio);
-  audio.addEventListener('error',()=>{const error=document.querySelector('#audio-error');if(error){error.textContent=copy.audioError;error.hidden=false;}});
-  play?.addEventListener('click',()=>audio.paused?playAudio():audio.pause());
-  seek?.addEventListener('input',()=>{if(Number.isFinite(audio.duration))audio.currentTime=Number(seek.value);updateAudio();});
-  document.querySelectorAll('[data-listen]').forEach(link=>link.addEventListener('click',()=>{playAudio();}));
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)audio.pause();});
-  updateAudio();
-}
+  function syncDiagram(root) {
+    if (root.closest('.recording')) {
+      const points = all(document,'.position');
+      const chords = all(document,'[data-chord]');
+      let previous = -1;
+      return time => {
+        const entrance = Math.min(8,Math.floor(time / 2.6));
+        if (entrance === previous) return;
+        previous = entrance;
+        const slot = (entrance * 13) % 8;
+        points.forEach(p => p.classList.toggle('active',Number(p.dataset.slot) === slot));
+        chords.forEach(p => p.classList.toggle('active',entrance<8 && Number(p.dataset.chord) === slot));
+      };
+    }
+    const study = root.closest('[data-study]');
+    if (!study) return () => {};
+    const rows = all(study,'[data-row]');
+    const seconds = Number(study.dataset.study) * 0.2;
+    let previous = -1;
+    return time => {
+      if (time >= 14*1.6) time = 14*1.6-0.01; // Hold the final entrance through the tail.
+      const active = Math.floor(time/seconds) % rows.length;
+      if (active === previous) return;
+      previous = active;
+      rows.forEach((row,i) => row.classList.toggle('current',i===active));
+    };
+  }
 
-const sequence=document.querySelector('#sequence');
-if(sequence){
-  const pulses=document.querySelector('#study-pulses'),rotation=document.querySelector('#study-rotation'),explanation=document.querySelector('#study-explanation');
-  let phase='seed',manualNotes=null;
-  function generated(){return Array.from({length:16},(_,column)=>column).filter(column=>(((column-Number(rotation.value))*Number(pulses.value))%16+16)%16<Number(pulses.value)).map(column=>({column,row:2,edited:false}));}
-  function renderStudy(){
-    const notes=phase==='manual'?manualNotes:generated();
-    document.querySelectorAll('[data-study-phase]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.studyPhase===phase)));
-    pulses.disabled=phase==='manual';rotation.disabled=phase!=='rotate';
-    document.querySelector('#pulses-value').textContent=pulses.value;document.querySelector('#rotation-value').textContent=rotation.value;
-    document.querySelector('#study-count').textContent=copy.notes(notes.length);explanation.textContent=copy[phase];
-    sequence.replaceChildren();
-    for(let column=0;column<16;column++){const number=document.createElement('span');number.className='seq-step';number.style.left=`calc(${column*6.25}% + 5px)`;number.textContent=String(column+1).padStart(2,'0');sequence.append(number);}
-    notes.forEach((note,index)=>{
-      const button=document.createElement('button');button.type='button';button.className=`seq-note${phase==='manual'?' editable':''}${note.edited?' edited':''}`;
-      button.style.setProperty('--column',note.column);button.style.setProperty('--row',note.row);button.disabled=phase!=='manual';
-      button.setAttribute('aria-label',copy.note(index+1));button.title=copy.note(index+1);
-      button.addEventListener('click',()=>{note.row=note.row===2?0:note.row===0?4:2;note.edited=note.row!==2;button.style.setProperty('--row',note.row);button.classList.toggle('edited',note.edited);});
-      sequence.append(button);
+  function enhance(root) {
+    const audio = root.querySelector('audio');
+    const transport = root.querySelector('.transport');
+    const button = root.querySelector('.toggle');
+    const range = root.querySelector('input');
+    const counter = root.querySelector('.clock');
+    const warning = root.querySelector('.warning');
+    const diagram = syncDiagram(root);
+    const update = () => {
+      const now = audio.currentTime;
+      diagram(now);
+      if (!Number.isFinite(audio.duration) || !audio.duration) return;
+      range.disabled = false;
+      range.max = audio.duration;
+      range.value = now;
+      range.style.setProperty('--progress',(100*now/audio.duration)+'%');
+      range.setAttribute('aria-valuetext',elapsed(now) + ' / ' + elapsed(audio.duration));
+      counter.textContent = clock(now) + ' / ' + clock(audio.duration);
+    };
+    function status() {
+      const playing = !audio.paused && !audio.ended;
+      root.classList.toggle('playing',playing);
+      button.setAttribute('aria-label',(playing?t('一時停止','Pause'):t('再生','Play')) + ' · ' + button.dataset.title);
+    }
+    function error() {
+      warning.hidden = false;
+      status();
+    }
+    function play(at) {
+      for (const peer of players.values()) if (peer.audio !== audio) peer.audio.pause();
+      warning.hidden = true;
+      if (at !== undefined) audio.currentTime = at;
+      else if (audio.ended) audio.currentTime = 0;
+      audio.play().catch(e => {
+        if (e.name !== 'AbortError') error();
+      });
+    }
+    button.addEventListener('click',() => audio.paused ? play() : audio.pause());
+    range.addEventListener('input',() => {
+      audio.currentTime = Number(range.value);
+      update();
+    });
+    for (const type of ['loadedmetadata','durationchange','timeupdate','seeked']) audio.addEventListener(type,update);
+    for (const type of ['play','pause','ended']) audio.addEventListener(type,status);
+    audio.addEventListener('error',error);
+    players.set(root,{audio, play});
+    audio.controls = false;
+    transport.hidden = false;
+    update();
+    const cue = root.closest('.recording')?.querySelector('.cue');
+    if (cue) {
+      for (const jump of all(cue,'[data-jump]')) {
+        jump.addEventListener('click',() => play(Number(jump.dataset.jump)));
+      }
+      cue.hidden = false;
+    }
+  }
+  for (const root of all(document,'[data-player]')) enhance(root);
+  for (const capture of all(document,'.capture')) {
+    const views = all(capture,'[data-caption]');
+    const image = capture.querySelector('img');
+    for (const view of views) view.addEventListener('click',event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      image.src = view.href;
+      image.alt = view.dataset.caption;
+      capture.querySelector('figcaption span').textContent = image.alt;
+      for (const link of all(capture,'.full')) link.href = image.src;
+      for (const link of views) link.setAttribute('aria-current', String(link === view));
     });
   }
-  document.querySelectorAll('[data-study-phase]').forEach(button=>button.addEventListener('click',()=>{
-    const next=button.dataset.studyPhase;if(next==='manual'&&phase!=='manual')manualNotes=generated();phase=next;renderStudy();
-  }));
-  pulses.addEventListener('input',renderStudy);rotation.addEventListener('input',renderStudy);
-  document.querySelector('#study-reset').addEventListener('click',()=>{pulses.value=5;rotation.value=0;phase='seed';manualNotes=null;renderStudy();});
-  renderStudy();
-}
+  for (const cue of all(document,'.pair .cue')) {
+    const takes = all(cue.parentElement,'[data-player]');
+    for (const button of all(cue,'[data-take]')) {
+      button.addEventListener('click',() => players.get(takes[Number(button.dataset.take)]).play(14.8));
+    }
+    cue.hidden = false;
+  }
 
-const tocLinks=[...document.querySelectorAll('.toc a[href^="#"]')];
-if(tocLinks.length&&'IntersectionObserver'in window){
-  const visible=new Map();
-  const observer=new IntersectionObserver(entries=>{
-    for(const entry of entries)visible.set(entry.target.id,entry.isIntersecting);
-    const active=tocLinks.find(link=>visible.get(link.hash.slice(1)));if(!active)return;
-    tocLinks.forEach(link=>{link.classList.toggle('active',link===active);if(link===active)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');});
-  },{rootMargin:'-10% 0px -60% 0px',threshold:0});
-  tocLinks.forEach(link=>{const heading=document.getElementById(link.hash.slice(1));if(heading)observer.observe(heading);});
-}
+  for (const comparison of all(document,'[data-comparison]')) {
+    const tabs = all(comparison,'[data-period]');
+    const panels = all(comparison,'[data-study]');
+    const status = comparison.querySelector('[role=status]');
+    const selected = () => panels.find(panel => !panel.hidden);
+    const player = panel => players.get(panel.querySelector('[data-player]'));
+    panels.forEach(panel => { panel.hidden = panel.dataset.study !== '13'; });
+    for (const tab of tabs) {
+      tab.addEventListener('click',() => {
+        const previous = selected();
+        if (previous.dataset.study === tab.dataset.period) return;
+        const restart = !player(previous).audio.paused;
+        player(previous).audio.pause();
+        panels.forEach(panel => { panel.hidden = panel.dataset.study !== tab.dataset.period; });
+        tabs.forEach(button => button.setAttribute('aria-pressed', String(button===tab)));
+        const target = selected();
+        const next = player(target);
+        if (restart) next.play(0);
+        else if (next.audio.readyState) next.audio.currentTime = 0;
+        status.textContent = target.querySelector('.insight').textContent;
+      });
+    }
+    comparison.querySelector('.period').hidden = false;
+  }
+  document.addEventListener('keydown',e => {
+    if (e.key === 'Escape') for (const player of players.values()) player.audio.pause();
+  });
+  if (navigator.clipboard?.writeText) for (const button of all(document,'.copy')) {
+    const label = button.textContent;
+    let timeout;
+    button.hidden = false;
+    button.addEventListener('click',async () => {
+      const code = button.closest('.listing').querySelector('code');
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        button.textContent = t('コピーしました','Copied');
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        button.textContent = t('選択しました','Selected');
+      }
+      clearTimeout(timeout);
+      timeout = setTimeout(() => { button.textContent = label; },1800);
+    });
+  }
+})();
