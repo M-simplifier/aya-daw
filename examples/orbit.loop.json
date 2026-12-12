@@ -1,0 +1,14 @@
+{
+  "rmsDbfs": -19,
+  "states": [
+    {"id": "left",  "mute": ["east"]},
+    {"id": "right", "mute": ["west"]}
+  ],
+  "path": {
+    "unit": "beats",
+    "points": [
+      [0, "left"], [8, "left"], [24, "master"], [40, "master"],
+      [56, "right"], [72, "right"], [88, "left"]
+    ]
+  }
+}

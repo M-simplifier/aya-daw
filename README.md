@@ -44,6 +44,7 @@ From PowerShell in the extracted folder, try a single change to the third repeti
 | Ask for a change to one passage | [Scoped edits and A/B audio](docs/edit.md) · [MCP](docs/mcp.md) |
 | Score a moving picture or replay game events | [Conductor](docs/conductor.md) · [Event performances](docs/performance.md) |
 | Make room for a lead, print stems or deliver a loop | [Mixer](docs/mixer.md) · [WAV bundles](docs/export.md) · [Loudness and masking](docs/analysis.md) |
+| Change instrumentation in a game while the music keeps playing | [Aligned PCM16 mixes and a playable transition](docs/loop.md) · [Example](examples/orbit.loop.json) |
 | Process a file with a trusted external effect | [Offline CLAP host](docs/clap.md) |
 | Follow a note into the engine | [Architecture](docs/architecture.md) · [HTTP and project format](docs/INTERFACES.md) · [Renderer measurements](docs/render-engine.md) |
 

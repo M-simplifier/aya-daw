@@ -3,7 +3,8 @@
 module Aya.Export.Request
   ( ExportRequest(..), ExportMode(..), WaveFormat(..), TimeUnit(..), RangeSpec(..)
   , Position(..), ContextSpec(..), TailSpec(..), TargetSpec(..), MarkerSpec(..)
-  , Layer(..), maxLayers, defaultExport, exportSchema
+  , Layer(..), maxLayers, defaultExport, exportSchema, fields, rangeSchema, tailSchema
+  , parseCoordinate, coordinateSchema, units, record, enum, identifier
   ) where
 
 import Aya.Audio.Types (Frame)
@@ -11,7 +12,7 @@ import Aya.Conductor (parseTimeRational, timeRationalJSON)
 import Data.Aeson
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (Parser)
+import Data.Aeson.Types (Pair, Parser)
 import Data.Text (Text)
 import qualified Data.Text as Text
 
@@ -164,11 +165,51 @@ fields label allowed parse = withObject label $ \o -> case filter (`notElem` all
   unknown -> fail ("Unexpected " ++ label ++ " field(s): " ++ Text.unpack (Text.intercalate ", " (map Key.toText unknown)))
 
 coordinate :: TimeUnit -> Object -> Key -> Parser Rational
-coordinate unit o key = do
-  value <- o .: key
+coordinate unit o key = o .: key >>= parseCoordinate unit key
+
+parseCoordinate :: TimeUnit -> Key -> Value -> Parser Rational
+parseCoordinate unit key value =
   case (unit, value) of
     (Frames, String _) -> fail (Key.toString key ++ " must be a JSON number in frames")
     _ -> parseTimeRational (Key.toString key) value
+
+frame :: Value
+frame = object ["type" .= ("integer" :: Text), "minimum" .= (0 :: Int)]
+
+number :: Value
+number = object ["type" .= ("number" :: Text), "minimum" .= (0 :: Int)]
+
+fraction :: Value
+fraction = object ["type" .= ("string" :: Text), "pattern" .= ("^[+]?[0-9]+/[+]?[0-9]+$" :: Text)]
+
+rational :: Value
+rational = object ["oneOf" .= [number, fraction]]
+
+identifier :: Value
+identifier = object ["type" .= ("string" :: Text), "minLength" .= (1 :: Int)]
+
+enum :: [Text] -> Value
+enum values = object ["enum" .= (values :: [Text])]
+
+record :: [Text] -> [Pair] -> Value
+record required props = object
+  [ "type" .= ("object" :: Text), "additionalProperties" .= False
+  , "required" .= (required :: [Text]), "properties" .= object props
+  ]
+
+timeObject :: [Key] -> Value
+timeObject keys = object ["oneOf" .=
+  [ record ("unit" : map Key.toText keys) ("unit" .= enum [unit] : [key .= coordinateSchema kind | key <- keys])
+  | (unit, kind) <- units
+  ]]
+
+coordinateSchema :: TimeUnit -> Value
+coordinateSchema Frames = frame
+coordinateSchema _ = rational
+
+rangeSchema, tailSchema :: Value
+rangeSchema = timeObject ["start", "end"]
+tailSchema = record [] ["frames" .= frame, "fadeFrames" .= frame]
 
 exportSchema :: Value
 exportSchema = object
@@ -177,9 +218,9 @@ exportSchema = object
   , "additionalProperties" .= False
   , "properties" .= object
       [ "mode" .= enum (map fst modes), "format" .= enum (map fst formats)
-      , "range" .= timeObject ["start", "end"]
+      , "range" .= rangeSchema
       , "context" .= record [] ["beforeFrames" .= frame, "afterFrames" .= frame]
-      , "loopTail" .= record [] ["frames" .= frame, "fadeFrames" .= frame]
+      , "loopTail" .= tailSchema
       , "targets" .= object ["type" .= ("array" :: Text), "minItems" .= (1 :: Int), "items" .= target]
       , "markers" .= object ["type" .= ("array" :: Text), "items" .= marker]
       , "layers" .= object ["type" .= ("array" :: Text), "maxItems" .= maxLayers
@@ -195,20 +236,6 @@ exportSchema = object
   , "examples" .= [toJSON defaultExport]
   ]
   where
-    frame = object ["type" .= ("integer" :: Text), "minimum" .= (0 :: Int)]
-    number = object ["type" .= ("number" :: Text), "minimum" .= (0 :: Int)]
-    fraction = object ["type" .= ("string" :: Text), "pattern" .= ("^[+]?[0-9]+/[+]?[0-9]+$" :: Text)]
-    rational = object ["oneOf" .= [number, fraction]]
-    identifier = object ["type" .= ("string" :: Text), "minLength" .= (1 :: Int)]
-    enum values = object ["enum" .= (values :: [Text])]
-    record required props = object
-      [ "type" .= ("object" :: Text), "additionalProperties" .= False
-      , "required" .= (required :: [Text]), "properties" .= object props
-      ]
-    timeObject keys = object ["oneOf" .=
-      [ record ("unit" : map Key.toText keys) ("unit" .= enum [unit] : [key .= schema | key <- keys])
-      | (unit, kind) <- units, let schema = if kind == Frames then frame else rational
-      ]]
     marker = record ["id", "time"] ["id" .= identifier, "time" .= timeObject ["value"]]
     target = object ["oneOf" .=
       [ record ["kind"] ["kind" .= enum ["master", "tracks", "buses"]]

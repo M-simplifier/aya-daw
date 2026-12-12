@@ -11,6 +11,7 @@ import qualified Aya.Conductor as Clock
 import qualified Aya.Edit as Edit
 import Aya.EnginePlan (assetFromWave)
 import qualified Aya.Export as Export
+import qualified Aya.Loop as Loop
 import qualified Aya.Mix as Mix
 import qualified Aya.Performance as Performance
 import qualified Aya.Plugin.Clap as Clap
@@ -80,6 +81,10 @@ main = do
     ["preview", input, request, settings, out] -> run (preview input request settings out)
     ["perform", input, rules, events, out] -> run (perform input rules events out)
     ["export", input, settings, out] -> run (loadProject input >>= export settings out)
+    ["loop", input, request, out] -> run $ do
+      settings <- readJSON "loop" mebibyte request
+      (compilation, plan) <- loadProject input
+      ExceptT (Loop.loopBundle out compilation plan settings)
     ["analyze", input] -> run (analyze input Nothing)
     ["analyze", input, reference] -> run (analyze input (Just reference))
     ["master", input, settings, out] -> run (master input settings out)
@@ -101,7 +106,7 @@ usage = unlines
   , "  aya-score contour INPUT.json              Choose a melody from per-note pitch candidates"
   , ""
   , "  aya-score capabilities                    List tools and units as JSON"
-  , "  aya-score schema score|mixer|conductor|edit|perform|export|master|audition|weave"
+  , "  aya-score schema score|mixer|conductor|edit|perform|export|master|audition|weave|loop"
   , "  aya-score mixer PROJECT.aya [MIXER.json OUT.aya]"
   , "  aya-score conductor PROJECT.aya [CONDUCTOR.json OUT.aya]"
   , "  aya-score query PROJECT.aya SCOPE.json"
@@ -110,6 +115,7 @@ usage = unlines
   , "  aya-score merge PROJECT.aya MERGE.json"
   , "  aya-score weave PROJECT.aya PARTS.json OUT.aya"
   , "  aya-score audition PROJECT.aya REQUEST.json NEW_DIR"
+  , "  aya-score loop PROJECT.aya REQUEST.json NEW_DIR    Aligned PCM16 loop mixes"
   , "  aya-score field render INPUT.json OUTPUT.wav [GROUP]"
   , "  aya-score field help"
   , "  aya-score apply PROJECT.aya PROPOSAL.json OUT.aya"
@@ -128,7 +134,7 @@ schemas =
   [ ("score",scoreSchema), ("edit",Edit.editSchema), ("perform",Performance.performSchema)
   , ("weave", Weave.weaveSchema), ("audition", Audition.auditionSchema)
   , ("mixer", Mix.mixerSchema), ("conductor", Clock.conductorSchema)
-  , ("export",Export.exportSchema), ("master",Analysis.masterRequestSchema) ]
+  , ("export",Export.exportSchema), ("loop",Loop.loopSchema), ("master",Analysis.masterRequestSchema) ]
 
 capabilities :: Value
 capabilities = object

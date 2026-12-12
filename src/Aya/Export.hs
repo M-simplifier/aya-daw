@@ -6,38 +6,28 @@ import Aya.Audio (Frame)
 import qualified Aya.Audio.Mix as Mix
 import Aya.Compile (Compilation, compiledProject, compiledTimeline)
 import qualified Aya.Conductor as Clock
+import Aya.Export.Bundle (writeBundle)
+import Aya.Export.Region
 import Aya.Export.Request
 import Aya.Export.Wave
 import Aya.Project (DomainError, projectId, projectLengthBeats, projectTracks, problem, trackId, trackName, unId)
 import Control.Monad (forM, forM_, unless, when)
-import Data.Aeson (Value, encode, object, toJSON, (.=))
-import qualified Data.ByteString.Lazy as LBS
+import Data.Aeson (Value, object, toJSON, (.=))
 import Data.Char (isControl)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, nubBy, sortOn)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (isJust)
 import qualified Data.Set as Set
-import Data.Ratio (denominator)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Vector.Storable as V
 import Data.Word (Word32)
 import GHC.Float (float2Double)
-import System.Directory (createDirectory, createDirectoryIfMissing, doesPathExist,
-  makeAbsolute, pathIsSymbolicLink, removeFile, renameDirectory)
-import System.FilePath ((</>), dropTrailingPathSeparator, isValid, takeDirectory, takeFileName)
+import System.Directory (removeFile)
+import System.FilePath ((</>))
 import System.IO (Handle, IOMode(ReadWriteMode, WriteMode), SeekMode(AbsoluteSeek),
   hSeek, withBinaryFile)
-import System.IO.Error (isDoesNotExistError, tryIOError)
-import System.IO.Temp (withTempDirectory)
-
-data FrameSpan = FrameSpan { firstFrame :: !Frame, endFrame :: !Frame }
-
-spanLength :: FrameSpan -> Frame
-spanLength span' = endFrame span' - firstFrame span'
-
-data Fold = Fold { tailFrames :: !Frame, fadeFrames :: !Frame }
 
 data Output = Output
   { audioTarget :: !Audio.RenderTarget
@@ -86,11 +76,9 @@ processUntil prepared = endFrame (renderSpan prepared) + maybe 0 tailFrames (tai
 exportBundle :: FilePath -> Compilation -> Audio.AudioPlan -> ExportRequest -> IO (Either [DomainError] Value)
 exportBundle destination compilation plan request = case prepare compilation plan request of
   Left errors -> pure (Left errors)
-  Right prepared -> do
-    result <- tryIOError (writeBundle destination compilation plan request prepared)
-    pure $ case result of
-      Left failure -> Left (problem "output" "io" (Text.pack (show failure)))
-      Right report -> report
+  Right prepared -> writeBundle destination $ \bundle staging ->
+    fmap (fmap (manifest compilation request prepared))
+      (renderArrangement bundle staging plan prepared (requestLayers request))
 
 prepare :: Compilation -> Audio.AudioPlan -> ExportRequest -> Either [DomainError] Prepared
 prepare compilation plan request = do
@@ -130,66 +118,6 @@ validateLayers plan request = unless (null layers) $ do
     unique xs = length xs == Set.size (Set.fromList xs)
     available = Set.fromList (map Audio.trackId (Audio.planTracks plan))
     validName x = not (Text.null (Text.strip x)) && Text.length x <= 128 && not (Text.any isControl x)
-
-resolveSpans :: Clock.Timeline -> Audio.AudioPlan -> ExportRequest
-  -> Either [DomainError] (FrameSpan, FrameSpan, Maybe Fold)
-resolveSpans timeline plan request = case requestMode request of
-  ProjectMode -> do
-    forbid "range" (requestRange request)
-    forbid "context" (requestContext request)
-    forbid "loopTail" (requestTail request)
-    pure (FrameSpan 0 nominal, FrameSpan 0 available, Nothing)
-  RangeMode -> do
-    forbid "loopTail" (requestTail request)
-    requested <- maybe (Left (problem "range" "required" "Range mode requires a start and end")) Right (requestRange request)
-    selection <- resolveRange timeline available requested
-    let ContextSpec before after = fromMaybe (ContextSpec 0 0) (requestContext request)
-    require (before >= 0 && after >= 0) "context" "nonnegative" "Context lengths must be nonnegative frame counts"
-    let played = FrameSpan (firstFrame selection - min before (firstFrame selection))
-          (endFrame selection + min after (available - endFrame selection))
-    pure (selection, played, Nothing)
-  LoopMode -> do
-    forbid "context" (requestContext request)
-    selection <- case requestRange request of
-      Just requested -> resolveRange timeline nominal requested
-      Nothing -> case Audio.planLoop plan of
-        Just (start, end) -> pure (FrameSpan start end)
-        Nothing -> Left (problem "range" "required" "Specify a range or enable a loop in the project")
-    let end = endFrame selection
-        lastGate = maximum (end : map noteEnd (notesBefore end plan))
-        automaticTail = min (available - end) (lastGate - end + max 0 (available - nominal))
-        TailSpec lengthUsed fadeUsed = fromMaybe (TailSpec Nothing Nothing) (requestTail request)
-        frames = fromMaybe automaticTail lengthUsed
-        fade = fromMaybe (min (fromIntegral Audio.sampleRate `quot` 20) frames) fadeUsed
-    require (frames >= 0 && frames <= available - end) "loopTail.frames" "bounds"
-      "Tail frames must fit between the loop end and the project render end"
-    require (fade >= 0 && fade <= frames) "loopTail.fadeFrames" "bounds"
-      "Tail fade must fit within the folded tail"
-    pure (selection, selection, Just (Fold frames fade))
-  where
-    nominal = Audio.planLengthFrames plan
-    available = Audio.renderLength plan
-    forbid field value = require (not (isJust value)) field "not-applicable" "Field is not accepted in this export mode"
-    noteEnd note = Audio.noteStartFrame note + Audio.noteDurationFrames note
-
-resolveRange :: Clock.Timeline -> Frame -> RangeSpec -> Either [DomainError] FrameSpan
-resolveRange timeline limit (RangeSpec unit start end) = do
-  first <- resolvePosition timeline limit "range.start" (Position unit start)
-  past <- resolvePosition timeline limit "range.end" (Position unit end)
-  require (first < past) "range" "empty" "Start must precede end by at least one frame"
-  pure (FrameSpan first past)
-
-resolvePosition :: Clock.Timeline -> Frame -> Text -> Position -> Either [DomainError] Frame
-resolvePosition timeline limit path (Position unit time) = do
-  require (time >= 0) path "nonnegative" "Time must be nonnegative"
-  chosen <- case unit of
-    Beats -> pure (Clock.beatToFrame timeline time)
-    Seconds -> pure (Clock.secondsToFrame time)
-    Frames -> do
-      require (denominator time == 1) path "whole-frame" "Frame positions must be integers"
-      pure (round time)
-  require (chosen >= 0 && chosen <= toInteger limit) path "bounds" "Time is outside the available render range"
-  pure (fromInteger chosen)
 
 resolveTargets :: Compilation -> Audio.AudioPlan -> [TargetSpec] -> Either [DomainError] [Output]
 resolveTargets compilation plan selected = do
@@ -242,46 +170,8 @@ markerReport timeline played cueIds marker = object
     frame = markerFrame marker
     cue = Map.lookup ident cueIds
 
-require :: Bool -> Text -> Text -> Text -> Either [DomainError] ()
-require ok path code message = unless ok (Left (problem path code message))
-
 audioResult :: Either Audio.AudioError a -> Either [DomainError] a
 audioResult = either (Left . problem "output" "render" . Audio.audioErrorMessage) Right
-
-writeBundle :: FilePath -> Compilation -> Audio.AudioPlan -> ExportRequest -> Prepared -> IO (Either [DomainError] Value)
-writeBundle requested compilation plan request prepared
-  | null name || name == "." || name == ".." || not (isValid requested) =
-      pure (Left (problem "output" "path" "Choose a new named export directory"))
-  | otherwise = do
-      destination <- dropTrailingPathSeparator <$> makeAbsolute requested
-      exists <- occupied destination
-      if exists then pure alreadyExists else do
-        let parent = takeDirectory destination
-        createDirectoryIfMissing True parent
-        withTempDirectory parent ".aya-export-" $ \staging -> do
-          let bundle = staging </> "bundle"
-          createDirectory bundle
-          result <- renderArrangement bundle staging plan prepared (requestLayers request)
-          case result of
-            Left errors -> pure (Left errors)
-            Right files -> do
-              let report = manifest compilation request prepared files
-              LBS.writeFile (bundle </> "manifest.json") (encode report)
-              appeared <- occupied destination
-              if appeared then pure alreadyExists else do
-                renameDirectory bundle destination
-                pure (Right report)
-  where
-    name = takeFileName (dropTrailingPathSeparator requested)
-    alreadyExists = Left (problem "output" "exists" "Choose a directory that does not already exist")
-    occupied path = do
-      exists <- doesPathExist path
-      if exists then pure True else do
-        link <- tryIOError (pathIsSymbolicLink path)
-        case link of
-          Right isLink -> pure isLink
-          Left failure | isDoesNotExistError failure -> pure False
-                       | otherwise -> ioError failure
 
 -- A nonlinear mixer cannot be distributed over solo stems. For the ordered
 -- arrangements A0 .. An, deliver F(A0) and F(Ai) - F(Ai-1). The differences
@@ -402,9 +292,6 @@ render bundle staging initial prepared = withSinks (outputs prepared) $ \sinks -
             writeBlock sink offset samples
             copy (offset + frames)
       copy 0
-
-notesBefore :: Frame -> Audio.AudioPlan -> [Audio.AudioNote]
-notesBefore frame = filter ((< frame) . Audio.noteStartFrame) . Audio.planNotes
 
 fileReport :: Prepared -> Output -> WaveMetrics -> Value
 fileReport prepared output =

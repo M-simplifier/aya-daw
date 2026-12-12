@@ -52,6 +52,7 @@ Windows 版の ZIP を書き込み可能なフォルダーに展開し、**Launc
 | 曲の一部を AI に任せる | [範囲編集と試聴](docs/edit.md)・[MCP の接続](docs/mcp.md) |
 | カットやゲーム中の出来事に合わせる | [拍と秒の対応](docs/conductor.md)・[イベントから演奏を作る](docs/performance.md) |
 | 伴奏を整理し、ゲームに入れるループを作る | [音の経路](docs/mixer.md)・[区間、ステム、余韻](docs/export.md)・[音量と帯域の解析](docs/analysis.md) |
+| 曲を止めずにゲーム内の場所に合わせて編成を変える | [同じ位置で切り替えられるWAVと試聴版を作る](docs/loop.md)・[設定例](examples/orbit.loop.json) |
 | 外部のエフェクトを使う | [信頼できる CLAP で WAV を処理する](docs/clap.md) |
 | 実装を読む | [開発者向けの解説](https://m-simplifier.github.io/aya-daw/developers/)・[設計と資料](docs/architecture.md)・[性能測定](docs/render-engine.md)・[ビルド](README.md#build-on-windows) |
 
