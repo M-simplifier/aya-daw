@@ -3,7 +3,7 @@
 module Aya.Export.Request
   ( ExportRequest(..), ExportMode(..), WaveFormat(..), TimeUnit(..), RangeSpec(..)
   , Position(..), ContextSpec(..), TailSpec(..), TargetSpec(..), MarkerSpec(..)
-  , defaultExport, exportSchema
+  , Layer(..), maxLayers, defaultExport, exportSchema
   ) where
 
 import Aya.Audio.Types (Frame)
@@ -27,6 +27,14 @@ data TargetSpec = MasterTarget | Tracks | Buses | TrackTarget Text | BusTarget T
   deriving stock (Eq, Show)
 data MarkerSpec = MarkerSpec Text Position deriving stock (Eq, Show)
 
+-- The order is musical. Each new level adds a disjoint set of tracks to
+-- the preceding arrangement, retaining the history of all shared effects.
+data Layer = Layer { layerId :: Text, layerTracks :: [Text] }
+  deriving stock (Eq, Show)
+
+maxLayers :: Int
+maxLayers = 8
+
 data ExportRequest = ExportRequest
   { requestMode :: ExportMode
   , requestFormat :: WaveFormat
@@ -35,10 +43,11 @@ data ExportRequest = ExportRequest
   , requestTail :: Maybe TailSpec
   , requestTargets :: [TargetSpec]
   , requestMarkers :: [MarkerSpec]
+  , requestLayers :: [Layer]
   } deriving stock (Eq, Show)
 
 defaultExport :: ExportRequest
-defaultExport = ExportRequest ProjectMode PCM24 Nothing Nothing Nothing [MasterTarget] []
+defaultExport = ExportRequest ProjectMode PCM24 Nothing Nothing Nothing [MasterTarget] [] []
 
 modes :: [(Text, ExportMode)]
 modes = [("project", ProjectMode), ("range", RangeMode), ("loop", LoopMode)]
@@ -127,12 +136,19 @@ instance FromJSON MarkerSpec where
 instance ToJSON MarkerSpec where
   toJSON (MarkerSpec ident time) = object ["id" .= ident, "time" .= time]
 
+instance FromJSON Layer where
+  parseJSON = fields "arrangement layer" ["id","tracks"] $ \o -> Layer <$> o .: "id" <*> o .: "tracks"
+
+instance ToJSON Layer where
+  toJSON layer = object ["id" .= layerId layer, "tracks" .= layerTracks layer]
+
 instance FromJSON ExportRequest where
-  parseJSON = fields "export request" ["mode", "format", "range", "context", "loopTail", "targets", "markers"] $ \o ->
+  parseJSON = fields "export request" ["mode", "format", "range", "context", "loopTail", "targets", "markers", "layers"] $ \o ->
     ExportRequest <$> o .:! "mode" .!= requestMode defaultExport
       <*> o .:! "format" .!= requestFormat defaultExport
       <*> o .:! "range" <*> o .:! "context" <*> o .:! "loopTail"
       <*> o .:! "targets" .!= requestTargets defaultExport <*> o .:! "markers" .!= []
+      <*> o .:! "layers" .!= []
 instance ToJSON ExportRequest where
   toJSON request = object $
     [ "mode" .= requestMode request, "format" .= requestFormat request
@@ -140,6 +156,7 @@ instance ToJSON ExportRequest where
     ] ++ maybe [] (\range -> ["range" .= range]) (requestRange request)
       ++ maybe [] (\context -> ["context" .= context]) (requestContext request)
       ++ maybe [] (\tailSpec -> ["loopTail" .= tailSpec]) (requestTail request)
+      ++ ["layers" .= requestLayers request | not (null (requestLayers request))]
 
 fields :: String -> [Key] -> (Object -> Parser a) -> Value -> Parser a
 fields label allowed parse = withObject label $ \o -> case filter (`notElem` allowed) (KeyMap.keys o) of
@@ -165,6 +182,10 @@ exportSchema = object
       , "loopTail" .= record [] ["frames" .= frame, "fadeFrames" .= frame]
       , "targets" .= object ["type" .= ("array" :: Text), "minItems" .= (1 :: Int), "items" .= target]
       , "markers" .= object ["type" .= ("array" :: Text), "items" .= marker]
+      , "layers" .= object ["type" .= ("array" :: Text), "maxItems" .= maxLayers
+          , "description" .= ("Ordered disjoint track groups. Select float32 and include master. Play base.wav plus a prefix of the difference layers at unity." :: Text)
+          , "items" .= record ["id","tracks"] ["id" .= identifier, "tracks" .= object
+              ["type" .= ("array" :: Text), "items" .= identifier, "minItems" .= (1 :: Int), "uniqueItems" .= True]]]
       ]
   , "allOf" .=
       [ rule "project" [] ["range", "context", "loopTail"]

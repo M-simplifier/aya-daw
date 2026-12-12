@@ -77,6 +77,46 @@ main = withSystemTempDirectory "aya-export-tests" $ \scratch -> do
     rightEcho > 0 && rightDry > max 0.005 (4 * rightEcho)
   assert "unity bus receives the left track signal" (bus == left)
 
+  -- Do not assume that wet solo tracks sum to the master. Check intermediate
+  -- arrangements against projects that actually have the other track muted.
+  let driven = music { projectMixer = (projectMixer music)
+        { Mix.mixMaster = [Mix.Insert Nothing False (Mix.Saturator 30 1)] } }
+      mixOf score = do
+        c <- must (compileProject score)
+        p <- must (toAudioPlan c)
+        pure (c,p)
+      oneTrack tid = driven { projectTracks =
+        [t {trackMute = trackId t /= Id tid} | t <- projectTracks driven] }
+      saveTake score directory settings = do
+        (c,p) <- mixOf score
+        _ <- mustIO (exportBundle (scratch </> directory) c p settings)
+        samples32 <$> wav directory "master.wav"
+      distance a b = V.maximum (V.map abs (V.zipWith (-) a b))
+  layers <- request "{\"format\":\"float32\",\"layers\":[{\"id\":\"pluck\",\"tracks\":[\"left\"]},{\"id\":\"bell\",\"tracks\":[\"right\"]}]}"
+  assert "layer request round trips" (eitherDecode (encode layers) == Right layers)
+  (states, drivenPlan) <- mixOf driven
+  (layerCost, layerBytes) <- must (estimateExport states drivenPlan layers)
+  layered <- saveTake driven "levels" layers
+  onlyLeft <- saveTake (oneTrack "left") "solo-a" full
+  onlyRight <- saveTake (oneTrack "right") "solo-b" full
+  levelFiles <- traverse (wav "levels") ["master.wav","base.wav","layer-001.wav","layer-002.wav"]
+  assert "layer cost includes each master pass and delivered file" $
+    layerCost == 3 * toInteger (Audio.renderLength drivenPlan) &&
+      layerBytes == sum (map (toInteger . totalBytes) levelFiles)
+  [_,floorMix,firstLayer,secondLayer] <- pure (map samples32 levelFiles)
+  assert "both entry groups start muted" (V.all (== 0) floorMix)
+  assert "first prefix equals a separately muted arrangement" (firstLayer == onlyLeft)
+  assert "the nonlinear mix actually differs from a sum of solo renders" $
+    distance layered (V.zipWith (+) onlyLeft onlyRight) > 1e-4
+  assert "ordered layers reconstruct the driven master" $
+    distance layered (V.zipWith (+) firstLayer secondLayer) <= 2e-7
+  foldedLayers <- request "{\"mode\":\"loop\",\"format\":\"float32\",\"range\":{\"unit\":\"frames\",\"start\":22000,\"end\":29241},\"loopTail\":{\"frames\":21500},\"layers\":[{\"id\":\"bell\",\"tracks\":[\"right\"]}]}"
+  loopMaster <- saveTake driven "folded-levels" foldedLayers
+  [loopBase,loopAdd] <- traverse (fmap samples32 . wav "folded-levels") ["base.wav","layer-001.wav"]
+  assert "unlisted track in base and multi-wrap reconstruction" $
+    V.any (/= 0) loopBase && V.any (/= 0) loopAdd &&
+      distance loopMaster (V.zipWith (+) loopBase loopAdd) <= 2e-7
+
   -- The release crossing the loop end must continue while the later onset is
   -- absent. Compute a separate reference by folding decoded full-length files.
   let noFuture = plan { Audio.planNotes = filter ((< 28000) . Audio.noteStartFrame) (Audio.planNotes plan) }
@@ -145,6 +185,10 @@ main = withSystemTempDirectory "aya-export-tests" $ \scratch -> do
     BS.take 2 (chunk "fmt " new) == BS.pack [254,255] && BS.take 6 (BS.drop 18 (chunk "fmt " new)) == BS.pack [24,0,3,0,0,0]
 
   forM_ [ "{\"mode\":\"range\"}"
+        , "{\"format\":\"pcm24\",\"layers\":[{\"id\":\"a\",\"tracks\":[\"left\"]}]}"
+        , "{\"format\":\"float32\",\"layers\":[{\"id\":\"a\",\"tracks\":[\"missing\"]}]}"
+        , "{\"format\":\"float32\",\"layers\":[{\"id\":\"a\",\"tracks\":[\"left\"]},{\"id\":\"b\",\"tracks\":[\"left\"]}]}"
+        , "{\"format\":\"float32\",\"targets\":[{\"kind\":\"tracks\"}],\"layers\":[{\"id\":\"a\",\"tracks\":[\"left\"]}]}"
         , "{\"mode\":\"range\",\"range\":{\"unit\":\"frames\",\"start\":0.5,\"end\":2}}"
         , "{\"mode\":\"loop\",\"loopTail\":{\"frames\":3,\"fadeFrames\":4}}"
         , "{\"targets\":[{\"kind\":\"bus\",\"id\":\"missing\"}]}"

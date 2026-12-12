@@ -237,16 +237,32 @@ def inspect_studio(page, url, film, ambience, recovery):
         Math.abs(document.querySelector('#film-ambience').currentTime - 1.375) < 0.002""")
     print("PASS real video decode, exact cues, frame seek and independent signed offsets", flush=True)
 
+    page.wait_for_function("""async () => {
+        const status = await (await fetch('/api/status')).json();
+        return status.frame === 57600;
+    }""")
     old = len(seeks)
-    ruler = page.locator("#film-scrub").bounding_box()
+    scrub = page.locator("#film-scrub")
+    scrub.scroll_into_view_if_needed()
+    ruler = scrub.bounding_box()
     x, y, width = ruler["x"], ruler["y"] + ruler["height"] / 2, ruler["width"]
-    page.mouse.move(x + width * 0.15, y)
+    start = [x + width * 0.15, y]
+    assert scrub.evaluate("(slider, pos) => document.elementFromPoint(...pos) === slider", start)
+    page.mouse.move(*start)
     page.mouse.down()
     page.mouse.move(x + width * 0.67, y, steps=8)
+    page.wait_for_function("""() => {
+        const picture = document.querySelector('#film-picture');
+        return !picture.seeking && picture.currentTime > 28;
+    }""")
+    preview_seconds = scrub.evaluate("slider => slider.valueAsNumber")
+    assert media_snapshot(page)["status"]["frame"] == 57600
     assert len(seeks) == old, seeks[old:]
     page.mouse.up()
-    expect(page.locator("#film-time")).not_to_have_text("00:01.200")
-    page.wait_for_function("() => document.querySelector('#film-picture').currentTime > 28")
+    page.wait_for_function("""async frame => {
+        const status = await (await fetch('/api/status')).json();
+        return status.frame === frame;
+    }""", arg=round(preview_seconds * 48000))
     page.wait_for_timeout(300)
     assert len(seeks) == old + 1, seeks[old:]
     print("PASS drag previews locally and sends one seek on release", flush=True)

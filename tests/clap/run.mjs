@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,12 +252,15 @@ try {
       assert.equal(wetStem.sample(frame, channel), Math.fround(stem.sample(frame, channel) + echo));
     }
   }
-  console.log("CLAP fixture passed: list, probe, latency, boundaries, echo, parameters, state, formats, isolation, output protection and Aya stem export");
 } catch (failure) {
   console.error(failure);
   process.exitCode = 1;
 } finally {
   assert.equal(realpathSync(work).toLowerCase(), work.toLowerCase());
   assert.equal(dirname(work), scratchRoot);
-  rmSync(work, { recursive: true, force: true, maxRetries: 8, retryDelay: 125 });
+  // The native rmSync can abort on Unicode paths on Windows (nodejs/node#56049).
+  await rm(work, { recursive: true, force: true, maxRetries: 8, retryDelay: 125 });
+}
+if (!process.exitCode) {
+  console.log("CLAP fixture passed: list, probe, latency, boundaries, echo, parameters, state, formats, isolation, output protection and Aya stem export");
 }

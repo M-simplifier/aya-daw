@@ -117,6 +117,12 @@ export function guide({t, esc, root, assets, source, repository, arrow, comparis
         </div>
       </div>
       <p class="sources">${ref('examples/perform.rules.json')} ${ref('docs/performance.md',t('イベントと規則','Events and rules'))}</p>
+      <h3>${t('合唱が入ると、伴奏も変わる','When the choir comes in, the band changes too')}</h3>
+      <p>${t('伴奏を A、鐘も鳴る演奏を B、そこに合唱を加えた演奏を C とします。ゲームで順に加える音は A、B−A、C−B です。合唱に反応して伴奏が少し小さくなる、その変化も C−B に入ります。','Call the band A, the band with bells B and the whole group with choir C. A game can add three files in order. Start with A, then add B−A and finally C−B. If the compressor turns the band down when the choir enters, C−B carries that change too.')}</p>
+      ${ps(String.raw`.\aya-score.exe build examples/aurora.score.json song.aya
+.\aya-score.exe export song.aya examples/aurora-layers.json stages`)}
+      <p>${t('3本を同じ位置から走らせ、base.wav、layer-001.wav、layer-002.wav の順に音量を1にします。最後の演奏と master.wav を聴き比べてください。','Start the files in sync. Bring base.wav, layer-001.wav and layer-002.wav up to unity in that order. Compare the result with master.wav played on its own.')}</p>
+      <p class="sources">${ref('examples/aurora-layers.json')} ${ref('docs/export.md',t('書き出しと再生','Export and playback'))}</p>
     </div>
   </article>
   <section class="outro"><div class="wrap">

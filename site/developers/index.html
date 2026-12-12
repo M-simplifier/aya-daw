@@ -270,6 +270,15 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
         </div>
       </div>
       <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/perform.rules.json">examples/perform.rules.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/performance.md">イベントと規則 <span aria-hidden="true">↗</span></a></p>
+      <h3>合唱が入ると、伴奏も変わる</h3>
+      <p>伴奏を A、鐘も鳴る演奏を B、そこに合唱を加えた演奏を C とします。ゲームで順に加える音は A、B−A、C−B です。合唱に反応して伴奏が少し小さくなる、その変化も C−B に入ります。</p>
+      <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>コピー</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe build examples/aurora.score.json song.aya
+.\aya-score.exe export song.aya examples/aurora-layers.json stages</code></pre>
+  </figure>
+      <p>3本を同じ位置から走らせ、base.wav、layer-001.wav、layer-002.wav の順に音量を1にします。最後の演奏と master.wav を聴き比べてください。</p>
+      <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/aurora-layers.json">examples/aurora-layers.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/export.md">書き出しと再生 <span aria-hidden="true">↗</span></a></p>
     </div>
   </article>
   <section class="outro"><div class="wrap">

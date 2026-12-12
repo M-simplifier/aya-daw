@@ -25,6 +25,10 @@ The audio package has no JSON dependency. The native worker receives a flat plan
 
 Consider a compressor on a pad that listens to a lead. Muting the lead to render the pad also changes the gain calculation. A tap taken while both play preserves the sidechain. The bundle exporter captures that trace. Routing, shared returns, master gain and nonlinear processing can still make the sum of isolated files differ from the master. Use `export` with named taps when that relationship matters. The older `/api/export` path renders solo tracks separately. See [mixer signal flow](mixer.md) and [stem semantics](export.md).
 
+When a game adds one group at a time, there is another option. Let `F(S)` be the rendered mix with active tracks `S`, including effects, history and any loop fold. For nested sets `S₀ ⊂ S₁ ⊂ S₂`, print `F(S₀)`, `F(S₁) − F(S₀)` and `F(S₂) − F(S₁)`. A game can reconstruct each state by summing the first one, two or three files at unity gain in sync. The shared compressor can react to the singer even if the game only adds audio buffers. The cancellation works for the authored order, up to floating-point rounding.
+
+Run `aya-score export song.aya examples/aurora-layers.json stages` on the AURORA project. Play `base.wav` and an ordered prefix of the `layer-*.wav` files. Keep `master.wav` as a reference. A transition interpolates between rendered states. An arbitrary subset or a different performance history needs its own render. [The CLI check](https://github.com/M-simplifier/aya-daw/blob/v0.3.0/tests/export/layers.mjs) rebuilds three mute states independently.
+
 ## Where to extend Aya
 
 - Add a score rule in the musical layer. Give it an identity and test its behavior under repetition, clipping and a local override. The renderer needs no new concept when a rule produces ordinary notes.

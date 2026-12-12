@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Export.Wave
   ( WaveLayout, WaveMetrics(..), layoutWave, waveBytes, writeWaveHeader, seekWaveFrame
-  , writeWaveBlock, emptyWaveMetrics, writeSpool, readSpool, foldTailBlock
+  , writeWaveBlock, emptyWaveMetrics, writeSpool, readSpool, foldTailBlock, differenceWave
   ) where
 
 import Aya.Audio.Types (Frame, sampleRate)
@@ -12,7 +12,7 @@ import Data.Bits (shiftR)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as LBS
-import Data.IORef (IORef, modifyIORef')
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Int (Int32)
 import Data.Text (Text)
 import qualified Data.Vector.Storable as V
@@ -20,7 +20,7 @@ import qualified Data.Vector.Storable.Mutable as MV
 import Data.Word (Word32)
 import Foreign.Storable (sizeOf)
 import GHC.Float (double2Float, float2Double)
-import System.IO (Handle, SeekMode(AbsoluteSeek), hGetBuf, hPutBuf, hSeek)
+import System.IO (Handle, IOMode(ReadMode, WriteMode), SeekMode(AbsoluteSeek), hGetBuf, hPutBuf, hSeek, withBinaryFile)
 
 data WaveLayout = WaveLayout !WaveFormat !Frame !Int !BS.ByteString
 
@@ -121,6 +121,38 @@ decodedSample Float32 = float2Double . double2Float
 
 quantize :: Double -> Double -> Int32
 quantize scale value = round (max (-scale) (min (scale - 1) (value * scale)))
+
+-- Subtract two completed masters with identical, locally generated layouts.
+-- Work after the loop fold, never subtract encoded integer sample words.
+-- Little-endian IEEE Float is the native representation on Windows x64.
+differenceWave :: WaveLayout -> FilePath -> FilePath -> FilePath -> IO WaveMetrics
+differenceWave layout@(WaveLayout Float32 frames _ _) before after output =
+  withBinaryFile before ReadMode $ \a ->
+  withBinaryFile after ReadMode $ \b ->
+  withBinaryFile output WriteMode $ \dest -> do
+    seekWaveFrame layout a 0
+    seekWaveFrame layout b 0
+    writeWaveHeader layout dest
+    meter <- newIORef emptyWaveMetrics
+    let go !offset
+          | offset >= frames = readIORef meter
+          | otherwise = do
+              let count = min 4096 (frames - offset)
+              previous <- stereo a (fromIntegral count)
+              next <- stereo b (fromIntegral count)
+              let delta x y = float2Double (x - y)
+              writeWaveBlock layout dest meter offset (V.zipWith delta next previous)
+              go (offset + count)
+    go 0
+  where
+    stereo :: Handle -> Int -> IO (V.Vector Float)
+    stereo handle count = do
+      values <- MV.new (2 * count)
+      let bytes = 2 * count * sizeOf (0 :: Float)
+      got <- MV.unsafeWith values $ \ptr -> hGetBuf handle ptr bytes
+      unless (got == bytes) (ioError (userError "Incomplete intermediate master"))
+      V.unsafeFreeze values
+differenceWave _ _ _ _ = ioError (userError "Arrangement layers require a float32 layout")
 
 -- Scratch storage covers only the prefix touched by the tail. Accumulate in
 -- Double and encode that prefix once, even when a tail spans many cycles.

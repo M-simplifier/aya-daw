@@ -1,0 +1,9 @@
+{
+  "format": "float32",
+  "mode": "range",
+  "range": {"unit":"beats","start":48,"end":84},
+  "layers": [
+    {"id":"bell","tracks":["chime","glass"]},
+    {"id":"choir","tracks":["cantus","tenor"]}
+  ]
+}

@@ -10,7 +10,7 @@ import Aya.Export.Request
 import Aya.Export.Wave
 import Aya.Project (DomainError, projectId, projectLengthBeats, projectTracks, problem, trackId, trackName, unId)
 import Control.Monad (forM, forM_, unless, when)
-import Data.Aeson (Value, encode, object, (.=))
+import Data.Aeson (Value, encode, object, toJSON, (.=))
 import qualified Data.ByteString.Lazy as LBS
 import Data.Char (isControl)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
@@ -25,7 +25,7 @@ import qualified Data.Vector.Storable as V
 import Data.Word (Word32)
 import GHC.Float (float2Double)
 import System.Directory (createDirectory, createDirectoryIfMissing, doesPathExist,
-  makeAbsolute, pathIsSymbolicLink, renameDirectory)
+  makeAbsolute, pathIsSymbolicLink, removeFile, renameDirectory)
 import System.FilePath ((</>), dropTrailingPathSeparator, isValid, takeDirectory, takeFileName)
 import System.IO (Handle, IOMode(ReadWriteMode, WriteMode), SeekMode(AbsoluteSeek),
   hSeek, withBinaryFile)
@@ -68,11 +68,15 @@ data Sink = Sink
   , sinkMetrics :: !(IORef WaveMetrics)
   }
 
--- Frames processed from the project origin, and exact total WAV bytes.
+-- Frames processed across all passes from the project origin, and total
+-- published WAV bytes. Each level needs another pass and the base is a file.
 estimateExport :: Compilation -> Audio.AudioPlan -> ExportRequest -> Either [DomainError] (Integer, Integer)
 estimateExport compilation plan request = do
   prepared <- prepare compilation plan request
-  pure (toInteger (processUntil prepared), toInteger (length (outputs prepared)) * waveBytes (waveLayout prepared))
+  let groups = length (requestLayers request)
+      extraFiles = if groups == 0 then 0 else groups + 1
+  pure (toInteger (groups + 1) * toInteger (processUntil prepared),
+    toInteger (length (outputs prepared) + extraFiles) * waveBytes (waveLayout prepared))
 
 processUntil :: Prepared -> Frame
 processUntil prepared = endFrame (renderSpan prepared) + maybe 0 tailFrames (tailFold prepared)
@@ -98,6 +102,7 @@ prepare compilation plan request = do
     "audioPlan" "snapshot-mismatch" "The audio plan and compilation have different project lengths"
   (selected, played, foldSpec) <- resolveSpans timeline plan request
   targets <- resolveTargets compilation plan (requestTargets request)
+  validateLayers plan request
   markers <- resolveMarkers timeline (Audio.renderLength plan) (requestMarkers request)
   let inFile marker = markerFrame marker >= firstFrame played && markerFrame marker < endFrame played
       cueIds = Map.fromList [(markerIdentity marker, cueId) | (cueId, marker) <- zip [1..] (filter inFile markers)]
@@ -107,6 +112,24 @@ prepare compilation plan request = do
   layout <- either (Left . problem "range" "riff-size") Right
     (layoutWave (requestFormat request) (spanLength played) cues (isJust foldSpec))
   pure (Prepared played selected foldSpec layout targets reports)
+
+validateLayers :: Audio.AudioPlan -> ExportRequest -> Either [DomainError] ()
+validateLayers plan request = unless (null layers) $ do
+  require (length layers <= maxLayers) "layers" "capacity" "Choose up to eight ordered layers"
+  require (requestFormat request == Float32 && MasterTarget `elem` requestTargets request)
+    "layers" "layer-mode" "Use float32 and include the master in targets"
+  require (unique (map layerId layers)) "layers" "duplicate-layer" "Layer IDs must be unique"
+  require (unique (concatMap layerTracks layers)) "layers" "duplicate-track" "A track can enter only once"
+  forM_ layers $ \layer -> do
+    require (validName (layerId layer) && not (null (layerTracks layer)))
+      "layers" "layer" "Give each layer an ID and at least one track"
+    forM_ (layerTracks layer) $ \ident ->
+      require (Set.member ident available) "layers" "unknown-track" ("Unknown layer track: " <> ident)
+  where
+    layers = requestLayers request
+    unique xs = length xs == Set.size (Set.fromList xs)
+    available = Set.fromList (map Audio.trackId (Audio.planTracks plan))
+    validName x = not (Text.null (Text.strip x)) && Text.length x <= 128 && not (Text.any isControl x)
 
 resolveSpans :: Clock.Timeline -> Audio.AudioPlan -> ExportRequest
   -> Either [DomainError] (FrameSpan, FrameSpan, Maybe Fold)
@@ -238,7 +261,7 @@ writeBundle requested compilation plan request prepared
         withTempDirectory parent ".aya-export-" $ \staging -> do
           let bundle = staging </> "bundle"
           createDirectory bundle
-          result <- render bundle staging plan prepared
+          result <- renderArrangement bundle staging plan prepared (requestLayers request)
           case result of
             Left errors -> pure (Left errors)
             Right files -> do
@@ -260,7 +283,56 @@ writeBundle requested compilation plan request prepared
           Left failure | isDoesNotExistError failure -> pure False
                        | otherwise -> ioError failure
 
-render :: FilePath -> FilePath -> Audio.AudioPlan -> Prepared -> IO (Either [DomainError] [Value])
+-- A nonlinear mixer cannot be distributed over solo stems. For the ordered
+-- arrangements A0 .. An, deliver F(A0) and F(Ai) - F(Ai-1). The differences
+-- telescope even when adding a track changes the compression of other tracks.
+-- Only neighbours need to coexist on disk. Render An once with the usual taps.
+renderArrangement :: FilePath -> FilePath -> Audio.AudioPlan -> Prepared -> [Layer]
+  -> IO (Either [DomainError] [Value])
+renderArrangement bundle staging plan prepared layers = do
+  full <- render bundle staging plan prepared
+  case full of
+    Left errors -> pure (Left errors)
+    Right files -> do
+      extras <- case layers of
+        [] -> pure (Right [])
+        _ -> do
+          first <- prefix bundle "base.wav" layers
+          case first of
+            Left errors -> pure (Left errors)
+            Right metrics -> do
+              let base = waveReport prepared "base.wav" (object ["kind" .= ("base" :: Text)]) "Base" metrics
+              fmap (fmap (base :)) (steps 1 (bundle </> "base.wav") layers)
+      pure ((map (uncurry (fileReport prepared)) files ++) <$> extras)
+  where
+    prefix folder name hidden = do
+      let muted = Set.fromList (concatMap layerTracks hidden)
+          mask track = track { Audio.trackMuted = Audio.trackMuted track || Set.member (Audio.trackId track) muted }
+          mix = plan { Audio.planTracks = map mask (Audio.planTracks plan) }
+          onlyMaster = prepared { outputs = [Output Audio.RawMaster MasterTarget name "Master"] }
+      rendered <- render folder staging mix onlyMaster
+      pure $ case rendered of
+        Left errors -> Left errors
+        Right [(_,metrics)] -> Right metrics
+        _ -> Left (problem "layers" "master" "Expected exactly one intermediate master")
+    steps :: Int -> FilePath -> [Layer] -> IO (Either [DomainError] [Value])
+    steps _ _ [] = pure (Right [])
+    steps index previous (layer:rest) = do
+      let suffix = show index ++ ".wav"
+          temp = "state-" ++ suffix
+          name = "layer-00" ++ suffix
+      next <- if null rest then pure (Right (bundle </> "master.wav"))
+              else fmap (fmap (const (staging </> temp))) (prefix staging temp rest)
+      case next of
+        Left errors -> pure (Left errors)
+        Right path -> do
+          metrics <- differenceWave (waveLayout prepared) previous path (bundle </> name)
+          when (index > 1) (removeFile previous)
+          let target = object ["kind" .= ("layer" :: Text), "id" .= layerId layer, "level" .= index]
+              report = waveReport prepared name target (layerId layer) metrics
+          fmap (fmap (report :)) (steps (index + 1) path rest)
+
+render :: FilePath -> FilePath -> Audio.AudioPlan -> Prepared -> IO (Either [DomainError] [(Output,WaveMetrics)])
 render bundle staging initial prepared = withSinks (outputs prepared) $ \sinks -> do
   cursor <- newIORef (firstFrame played)
   streamed <- Audio.streamAudio source (firstFrame played) renderEnd (map (audioTarget . sinkOutput) sinks) $
@@ -282,7 +354,7 @@ render bundle staging initial prepared = withSinks (outputs prepared) $ \sinks -
         reports <- forM sinks $ \sink -> do
           forM_ (sinkSpool sink) (finishPrefix sink)
           metrics <- readIORef (sinkMetrics sink)
-          pure (fileReport prepared (sinkOutput sink) metrics)
+          pure (sinkOutput sink,metrics)
         pure (Right reports)
   where
     played = renderSpan prepared
@@ -335,8 +407,12 @@ notesBefore :: Frame -> Audio.AudioPlan -> [Audio.AudioNote]
 notesBefore frame = filter ((< frame) . Audio.noteStartFrame) . Audio.planNotes
 
 fileReport :: Prepared -> Output -> WaveMetrics -> Value
-fileReport prepared output metrics = object $
-  [ "name" .= outputName output, "target" .= targetIdentity output, "label" .= outputLabel output
+fileReport prepared output =
+  waveReport prepared (outputName output) (toJSON (targetIdentity output)) (outputLabel output)
+
+waveReport :: Prepared -> FilePath -> Value -> Text -> WaveMetrics -> Value
+waveReport prepared name target label metrics = object $
+  [ "name" .= name, "target" .= target, "label" .= label
   , "frames" .= spanLength (renderSpan prepared), "samplePeak" .= samplePeak metrics
   , "overFullScaleSamples" .= overFullScale metrics, "clippedSamples" .= clippedSamples metrics
   ] ++ ["seamStep" .= seam | Just _ <- [tailFold prepared], Just seam <- [boundaryStep]]
@@ -356,7 +432,10 @@ manifest compilation request prepared files = object $
       ["startOffsetFrame" .= (firstFrame selection - firstFrame played)
       ,"endOffsetFrameExclusive" .= (endFrame selection - firstFrame played)])
   , "markers" .= markerReports prepared, "files" .= files
-  ] ++ ["loop" .= object
+  ] ++ ["layers" .= object ["base" .= ("base.wav" :: Text), "order" .= requestLayers request,
+       "playback" .= ("Sum base and layers 1 through level at unity gain, sample aligned. Master is a reference." :: Text)]
+       | not (null (requestLayers request))]
+    ++ ["loop" .= object
     [ "startOffsetFrame" .= (0 :: Frame), "endOffsetFrameExclusive" .= spanLength played
     , "tailFrames" .= tailFrames foldSpec, "fadeFrames" .= fadeFrames foldSpec
     ] | foldSpec <- maybe [] pure (tailFold prepared)]
