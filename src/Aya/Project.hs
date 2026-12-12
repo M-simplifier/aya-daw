@@ -8,7 +8,7 @@ module Aya.Project
   , Instrument(..), GeneratorKind(..), TransformKind(..), AutomationParameter(..)
   , Loop(..), Tuning(..), Note(..), Pattern(..), Generator(..), Transform(..)
   , Clip(Clip,clipId,clipTrackId,clipPatternId,clipStart,clipLength,clipTranspose,clipGain,clipEdits)
-  , OccurrenceEdit(..), editKey, fitsOccurrenceTime
+  , OccurrenceEdit(..), editKey, fitsWrittenBeat, fitsOccurrenceTime
   , Asset(..), Automation(..), Point(..), DomainError(..), problem
   , emptyProject, defaultTrack, defaultPatch, instrumentNames
   , audioInstrument, audioParameter, parseSynthPatch, synthPatchJSON, synthKeys, oscillatorKeys
@@ -17,15 +17,17 @@ module Aya.Project
 import Aya.Conductor (Conductor, emptyConductor)
 import Aya.Mix (Mixer, defaultMixer, mixerJSON, parseMixer)
 import Data.Aeson
-import Data.Int (Int64)
+import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
 import Data.Aeson.Types (Parser, typeMismatch)
+import Data.Int (Int64)
 import Data.Char (toLower)
-import qualified Data.Aeson.Key as Key
 import Data.Ratio ((%), denominator, numerator)
-import Data.Scientific (fromFloatDigits, base10Exponent, coefficient)
+import Data.Scientific (Scientific, base10Exponent, coefficient, fromFloatDigits,
+                        fromRationalRepetendLimited, normalize)
 import Data.Text (Text)
 import qualified Data.Text as Text
+import qualified Data.Text.Read as Text
 import GHC.Generics (Generic)
 import qualified Aya.Audio.Types as Audio
 
@@ -46,25 +48,72 @@ beats (Beat value) = fromRational value
 fromDecimal :: Double -> Beat
 fromDecimal = Beat . toRational . fromFloatDigits
 
-instance ToJSON Beat where toJSON = toJSON . beats
+instance ToJSON Beat where
+  toJSON (Beat value) = case fromRationalRepetendLimited 24 value of
+    Right (candidate, Nothing)
+      | let decimal = normalize candidate
+      , supportedBeatDecimal decimal
+      -- Fifteen significant digits also round-trip through a browser's Number.
+      , abs (coefficient decimal) < 10 ^ (15 :: Int) -> Number decimal
+    _ -> String (Text.pack (show (numerator value) <> "/" <> show (denominator value)))
+
 instance FromJSON Beat where
-  parseJSON = withScientific "beat" $ \value ->
-    if base10Exponent value < -24 || base10Exponent value > 12 || abs (coefficient value) > 10^(30 :: Int)
-      then fail "Beat precision/range exceeds supported musical time"
-      else pure (Beat (toRational value))
+  parseJSON (Number value)
+    | supportedBeatDecimal value = pure (Beat (toRational value))
+    | otherwise = fail "Beat precision/range exceeds supported musical time"
+  parseJSON (String value)
+    | Just time <- readBeatFraction value = pure (Beat time)
+    | otherwise = fail "Expected a fraction p/q with a positive denominator and at most 1024 digits per component"
+  parseJSON value = typeMismatch "a beat number or fraction string p/q" value
+
+-- Keep the numeric bounds used when reading v0.3 projects. Check the
+-- Scientific exponent before converting it into an Integer power of ten.
+supportedBeatDecimal :: Scientific -> Bool
+supportedBeatDecimal value =
+  base10Exponent value >= -24 && base10Exponent value <= 12
+    && abs (coefficient value) <= 10 ^ (30 :: Int)
+
+beatComponentDigits :: Int
+beatComponentDigits = 1024
+
+-- Bound the spelling before parsing the integers and reducing the fraction.
+readBeatFraction :: Text -> Maybe Rational
+readBeatFraction value
+  | Text.compareLength value (2 * beatComponentDigits + 3) == GT = Nothing
+  | otherwise = do
+      let (first, rest) = Text.breakOn "/" value
+      second <- Text.stripPrefix "/" rest
+      p <- readComponent first
+      q <- readComponent second
+      if q > 0 then Just (p % q) else Nothing
+  where
+    readComponent part
+      | Text.compareLength digits beatComponentDigits == GT = Nothing
+      | Right (n, suffix) <- Text.signed Text.decimal part, Text.null suffix = Just n
+      | otherwise = Nothing
+      where
+        digits = case Text.uncons part of
+          Just (c, rest) | c == '+' || c == '-' -> rest
+          _ -> part
+
+-- | Component bound for beats computed by writers before encoding a project.
+fitsWrittenBeat :: Beat -> Bool
+fitsWrittenBeat (Beat value) =
+  abs (numerator value) < limit && denominator value < limit
+  where limit = 10 ^ beatComponentDigits
 
 jsonFields :: Int -> Options
 jsonFields prefix = defaultOptions { fieldLabelModifier = lower . drop prefix }
   where lower [] = []; lower (c:cs) = toLower c : cs
 
 data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble | Synth
-                | Choir | Bowed | Glass
+                | Choir | Bowed | Glass | Piano | Fracture
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 data GeneratorKind = Euclid | Arpeggio | Chords
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 data TransformKind = Transpose | Rotate | Reverse | Stretch | Invert | Probability
   deriving stock (Eq, Ord, Show, Enum, Bounded)
-data AutomationParameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel | Expression
+data AutomationParameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel | Expression | Pedal | Bend
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
 instance ToJSON Instrument where toJSON = String . instrumentTag
@@ -86,6 +135,7 @@ instrumentTag instrument = case instrument of
   Bass -> "bass"; Pad -> "pad"; Bell -> "bell"; Lead -> "lead"; Pluck -> "pluck"
   Kick -> "kick"; Snare -> "snare"; Hat -> "hat"; Sample -> "sample"; Wobble -> "wobble"
   Synth -> "synth"; Choir -> "choir"; Bowed -> "bowed"; Glass -> "glass"
+  Piano -> "piano"; Fracture -> "fracture"
 
 audioInstrument :: Instrument -> Audio.Instrument
 audioInstrument instrument = case instrument of
@@ -93,12 +143,15 @@ audioInstrument instrument = case instrument of
   Kick -> Audio.Kick; Snare -> Audio.Snare; Hat -> Audio.Hat; Sample -> Audio.Sample
   Wobble -> Audio.Wobble; Synth -> Audio.Synth
   Choir -> Audio.Choir; Bowed -> Audio.Bowed; Glass -> Audio.Glass
+  Piano -> Audio.Piano; Fracture -> Audio.Fracture
 
 audioParameter :: AutomationParameter -> Audio.Parameter
 audioParameter parameter = case parameter of
   Gain -> Audio.Gain; Pan -> Audio.Pan; Cutoff -> Audio.Cutoff
   WobbleRate -> Audio.WobbleRate; PmIndex -> Audio.PmIndex; Fold -> Audio.Fold
   Drive -> Audio.Drive; Vowel -> Audio.Vowel; Expression -> Audio.Expression
+  Pedal -> Audio.Pedal
+  Bend -> Audio.Bend
 generatorTag :: GeneratorKind -> Text
 generatorTag kind = case kind of Euclid -> "euclid"; Arpeggio -> "arpeggio"; Chords -> "chords"
 transformTag :: TransformKind -> Text
@@ -110,6 +163,8 @@ automationTag parameter = case parameter of
   Gain -> "gain"; Pan -> "pan"; Cutoff -> "cutoff"; WobbleRate -> "wobbleRate"
   PmIndex -> "pmIndex"; Fold -> "fold"; Drive -> "drive"; Vowel -> "vowel"
   Expression -> "expression"
+  Pedal -> "pedal"
+  Bend -> "bend"
 
 data Project = Project
   { projectSchemaVersion :: Int, projectId :: Id, projectName :: Text
@@ -309,8 +364,8 @@ editKey (Inserted note) = noteId note
 
 instance ToJSON OccurrenceEdit where
   toJSON (Omit key) = object ["omit" .= key]
-  toJSON (Override note) = object ["override" .= occurrenceJSON note]
-  toJSON (Inserted note) = object ["insert" .= occurrenceJSON note]
+  toJSON (Override note) = object ["override" .= note]
+  toJSON (Inserted note) = object ["insert" .= note]
 instance FromJSON OccurrenceEdit where
   parseJSON = withObject "clip edit" $ \o -> case KeyMap.toList o of
     [("omit",key)] -> Omit <$> parseJSON key
@@ -318,37 +373,13 @@ instance FromJSON OccurrenceEdit where
     [("insert",note)] -> Inserted <$> parseOccurrence note
     _ -> fail "Expected one of omit, override or insert"
 
--- Generated triplets can end exactly at the clip edge. Rounding their start
--- and duration independently can turn a valid edit into an invalid saved file.
-occurrenceDigits :: Int
-occurrenceDigits = 1024
-
 fitsOccurrenceTime :: Beat -> Bool
-fitsOccurrenceTime t = abs (numerator r) < limit && denominator r < limit
-  where r = toRational t
-        limit = 10 ^ occurrenceDigits
-
-occurrenceJSON :: Note -> Value
-occurrenceJSON n = object ["id" .= noteId n, "start" .= exact (noteStart n),
-  "duration" .= exact (noteDuration n), "pitch" .= notePitch n, "velocity" .= noteVelocity n]
-  where
-    exact t
-      | Success t == fromJSON (toJSON t) = toJSON t
-      | otherwise = let r = toRational t
-                    in String (Text.pack (show (numerator r) <> "/" <> show (denominator r)))
+fitsOccurrenceTime = fitsWrittenBeat
 
 parseOccurrence :: Value -> Parser Note
-parseOccurrence = withObject "occurrence" $ \o -> do
-  if KeyMap.size o /= 5 then fail "Expected id, start, duration, pitch and velocity" else
-    Note <$> o .: "id" <*> (o .: "start" >>= exact) <*> (o .: "duration" >>= exact)
-      <*> o .: "pitch" <*> o .: "velocity"
-  where
-    exact (String ratio) = case Text.splitOn "/" ratio of
-      [a,b] | all digits [a,b], let d = decimal b, d > 0 -> pure (beat (decimal a % d))
-      _ -> fail "Expected a non-negative fraction with a positive denominator"
-    exact value = parseJSON value
-    digits t = not (Text.null t) && Text.length t <= occurrenceDigits && Text.all (\c -> c >= '0' && c <= '9') t
-    decimal = Text.foldl' (\n c -> n * 10 + toInteger (fromEnum c - fromEnum '0')) 0
+parseOccurrence = withObject "occurrence" $ \o ->
+  if KeyMap.size o /= 5 then fail "Expected id, start, duration, pitch and velocity"
+    else parseJSON (Object o)
 
 data Asset = Asset
   { assetId :: Id, assetName :: Text, assetData :: Text
@@ -385,7 +416,8 @@ defaultTrack ident name instrument = Track ident name "#77b8ac" instrument 0.55 
 instrumentNames :: [(Instrument, Text)]
 instrumentNames = [(Bass,"ベース"),(Pad,"パッド"),(Bell,"ベル"),(Lead,"リード"),
   (Pluck,"プラック"),(Kick,"キック"),(Snare,"スネア"),(Hat,"ハット"),(Sample,"サンプル"),
-  (Wobble,"グロウル"),(Synth,"シンセ"),(Choir,"合唱"),(Bowed,"擦弦"),(Glass,"弓奏ガラス")]
+  (Wobble,"グロウル"),(Synth,"シンセ"),(Choir,"合唱"),(Bowed,"擦弦"),(Glass,"弓奏ガラス"),
+  (Piano,"ピアノ"),(Fracture,"フラクチャー")]
 
 emptyProject :: Project
 emptyProject = Project 1 (Id "aya-project") "無題の曲" 108 4 (beat (32 % 1)) 0.75

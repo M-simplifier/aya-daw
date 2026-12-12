@@ -3,11 +3,14 @@ module Aya.Conductor
   ( Conductor(..), TempoChange(..), SyncPoint(..), Marker(..), MarkerPosition(..)
   , emptyConductor, conductorSchema, parseTimeRational, timeRationalJSON
   , ConductorError, conductorErrorPath, conductorErrorCode, conductorErrorMessage
+  , ScoreBeat, Second, timelineClock
   , Timeline, TimelineSegment(..), ResolvedMarker(..), compileConductor
   , timelineSegments, timelineTempos, timelineFrameTempos, timelineMarkers, resolvedMarkerFrame
   , beatToSeconds, secondsToBeat, beatToFrame, secondsToFrame, frameToBeat, frameToSeconds
   ) where
 
+import Control.Category ((>>>))
+import Aya.Time (Clock, Moment(..), advance, coordinate, fromRates, through, inverse, sample, rate)
 import Aya.Audio.Types (sampleRate)
 import Data.Aeson (FromJSON(..), Key, Object, ToJSON(..), Value(..), withObject, (.=), (.:), (.:?), (.!=), object)
 import qualified Data.Aeson.Key as Key
@@ -196,14 +199,23 @@ data ResolvedMarker = ResolvedMarker
   , resolvedMarkerSeconds :: !Rational
   } deriving (Eq, Show)
 
--- The two indices are views of the same positive-slope piecewise affine map.
+-- | Units distinguish written beats from seconds before and after fitting
+-- the score to picture. Only the first and last escape this module.
+data ScoreBeat
+data NominalSecond
+data Second
+
+-- Preserve authored boundaries for MIDI even where the slope is unchanged.
+-- The clock itself forgets those redundant knots.
 data Timeline = Timeline
-  { originSegment :: !TimelineSegment
-  , segmentsByBeat :: !(Map.Map Rational TimelineSegment)
-  , segmentsBySeconds :: !(Map.Map Rational TimelineSegment)
+  { clockOf :: !(Clock ScoreBeat Second)
+  , authored :: !(NonEmpty TimelineSegment)
   , endFrameOfSong :: !Integer
   , namedMarkers :: [ResolvedMarker]
   } deriving (Eq, Show)
+
+timelineClock :: Timeline -> Clock ScoreBeat Second
+timelineClock = clockOf
 
 compileConductor :: Double -> Rational -> Conductor -> Either [ConductorError] Timeline
 compileConductor baseBpm endBeat conductor = do
@@ -215,27 +227,17 @@ compileConductor baseBpm endBeat conductor = do
   requireClean ([TooManyRows "tempos" | exceeds 4096 tempos]
     ++ [TooManyRows "anchors" | exceeds 4096 anchors] ++ [TooManyRows "markers" | exceeds 4096 markers])
   requireClean (validateTempos endBeat tempos ++ validateAnchors endBeat anchors ++ validateMarkerNames markers)
-  let (nominalOrigin, nominal) = nominalTempo (toRational (fromFloatDigits baseBpm)) tempos
-      nominalAt b = timeInSegment (lookupSegment nominalOrigin nominal b) b
-      warps = Map.fromDistinctAscList (syncWarps nominalAt (withOrigin anchors))
-      boundaries = Map.keysSet nominal `Set.union` Map.keysSet warps
-      warpAt b = case Map.lookupLE b warps of
-        Just (_, warp) -> warp
-        Nothing -> Warp 0 0 1
-      segment b =
-        let warp = warpAt b
-            bpm = segmentBpm (lookupSegment nominalOrigin nominal b)
-            stretch = stretchFactor warp
-            seconds = actualOriginSeconds warp + stretch * (nominalAt b - nominalOriginSeconds warp)
-        in TimelineSegment b seconds (bpm / stretch)
-      origin = segment 0
-      segments = origin : map segment (Set.toAscList (Set.delete 0 boundaries))
-      by key = Map.fromDistinctAscList [(key s, s) | s <- segments]
-      byBeat = by segmentBeat
-      endSeconds = timeInSegment (lookupSegment origin byBeat endBeat) endBeat
-      endFrame = secondsToFrame endSeconds
-      timeline = Timeline origin byBeat (by segmentSeconds) endFrame []
+  let boundaries = Set.fromList (0 : map tempoBeat tempos ++ map syncBeat anchors)
   requireClean [TooManySegments | Set.size boundaries > 8192]
+  nominal <- nominalTempo (toRational (fromFloatDigits baseBpm)) tempos
+  sync <- syncClock nominal anchors
+  let clock = nominal >>> sync
+      seconds b = coordinate (advance clock (At b))
+      segment b = TimelineSegment b (seconds b) (60 / sample (rate clock) (At b))
+      segments = segment 0 :| map segment (Set.toAscList (Set.delete 0 boundaries))
+      endSeconds = seconds endBeat
+      endFrame = secondsToFrame endSeconds
+      timeline = Timeline clock segments endFrame []
   requireClean [InvalidLength | endSeconds > 4 * 60 * 60 || endFrame <= 0]
   requireClean (outsideMarkers endBeat endSeconds markers)
   pure timeline {namedMarkers = sortOn (\m -> (resolvedMarkerSeconds m, resolvedMarkerName m))
@@ -286,44 +288,25 @@ resolveMarker timeline (Marker name position) = case position of
   MarkerBeat b -> ResolvedMarker name b (beatToSeconds timeline b)
   MarkerSeconds s -> ResolvedMarker name (secondsToBeat timeline s) s
 
-nominalTempo :: Rational -> [TempoChange] -> (TimelineSegment, Map.Map Rational TimelineSegment)
-nominalTempo baseBpm changes = (origin, Map.fromDistinctAscList [(segmentBeat s, s) | s <- segments])
+nominalTempo :: Rational -> [TempoChange] -> Either [ConductorError] (Clock ScoreBeat NominalSecond)
+nominalTempo base changes =
+  case fromRates (60 / initial) [(At b,60 / bpm) | TempoChange b bpm <- rest] of
+    Left _ -> Left [InvalidBaseTempo]
+    Right clock -> Right clock
   where
-    (bpm, following) = case changes of
-      TempoChange 0 replacement : rest -> (replacement, rest)
-      _ -> (baseBpm, changes)
-    origin = TimelineSegment 0 0 bpm
-    segments = scanl advance origin following
-    advance previous (TempoChange b nextBpm) = TimelineSegment b (timeInSegment previous b) nextBpm
+    (initial,rest) = case changes of
+      TempoChange 0 replacement : following -> (replacement,following)
+      _ -> (base,changes)
 
-withOrigin :: [SyncPoint] -> [SyncPoint]
-withOrigin anchors = case anchors of
-  SyncPoint 0 0 : _ -> anchors
-  _ -> SyncPoint 0 0 : anchors
-
-data Warp = Warp
-  { nominalOriginSeconds :: !Rational
-  , actualOriginSeconds :: !Rational
-  , stretchFactor :: !Rational
-  }
-
-syncWarps :: (Rational -> Rational) -> [SyncPoint] -> [(Rational, Warp)]
-syncWarps nominalAt anchors = go [(b, nominalAt b, s) | SyncPoint b s <- anchors]
-  where
-    go [] = []
-    go [(b, nominal, actual)] = [(b, Warp nominal actual 1)]
-    go ((b, nominal, actual) : rest@((_, nominalEnd, actualEnd) : _)) =
-      (b, Warp nominal actual ((actualEnd - actual) / (nominalEnd - nominal))) : go rest
-
-lookupSegment :: TimelineSegment -> Map.Map Rational TimelineSegment -> Rational -> TimelineSegment
-lookupSegment origin index position = maybe origin snd (Map.lookupLE position index)
-
-timeInSegment :: TimelineSegment -> Rational -> Rational
-timeInSegment segment position =
-  segmentSeconds segment + (position - segmentBeat segment) * 60 / segmentBpm segment
+syncClock :: Clock ScoreBeat NominalSecond -> [SyncPoint]
+          -> Either [ConductorError] (Clock NominalSecond Second)
+syncClock nominal anchors =
+  case through [(advance nominal (At b), At s) | SyncPoint b s <- anchors, b /= 0] of
+    Left _ -> Left [AnchorTimeOrder 0]
+    Right clock -> Right clock
 
 timelineSegments :: Timeline -> [TimelineSegment]
-timelineSegments = Map.elems . segmentsByBeat
+timelineSegments timeline = let x :| xs = authored timeline in x : xs
 
 timelineTempos :: Timeline -> [(Rational, Rational)]
 timelineTempos = map (\s -> (segmentBeat s, segmentBpm s)) . timelineSegments
@@ -336,7 +319,8 @@ timelineFrameTempos timeline = (0, initial) :| changes initial later
     quantized = Map.fromList [(secondsToFrame (segmentSeconds s), segmentBpm s) | s <- timelineSegments timeline]
     (beforeEnd, _) = Map.split (endFrameOfSong timeline) quantized
     (_, atZero, afterZero) = Map.splitLookup 0 beforeEnd
-    initial = maybe (segmentBpm (originSegment timeline)) id atZero
+    firstSegment :| _ = authored timeline
+    initial = maybe (segmentBpm firstSegment) id atZero
     later = Map.toAscList afterZero
     changes _ [] = []
     changes previous (entry@(_, bpm):rest)
@@ -350,12 +334,10 @@ resolvedMarkerFrame :: ResolvedMarker -> Integer
 resolvedMarkerFrame = secondsToFrame . resolvedMarkerSeconds
 
 beatToSeconds :: Timeline -> Rational -> Rational
-beatToSeconds timeline b = timeInSegment (lookupSegment (originSegment timeline) (segmentsByBeat timeline) b) b
+beatToSeconds timeline = coordinate . advance (timelineClock timeline) . At
 
 secondsToBeat :: Timeline -> Rational -> Rational
-secondsToBeat timeline s =
-  let segment = lookupSegment (originSegment timeline) (segmentsBySeconds timeline) s
-  in segmentBeat segment + (s - segmentSeconds segment) * segmentBpm segment / 60
+secondsToBeat timeline = coordinate . advance (inverse (timelineClock timeline)) . At
 
 beatToFrame :: Timeline -> Rational -> Integer
 beatToFrame timeline = secondsToFrame . beatToSeconds timeline

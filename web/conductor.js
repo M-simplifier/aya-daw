@@ -1,10 +1,7 @@
 // The UI interpolates the native transport between status updates. Musical
 // validation and exact beat/frame boundaries still belong to Aya.Conductor.
-export function decimal(value) {
-  if (typeof value !== 'string' || !value.includes('/')) return Number(value);
-  const [a,b] = value.split('/');
-  return Number(a)/Number(b);
-}
+import {decimal} from './beats.js';
+export {decimal};
 
 function preceding(points, key, value) {
   let lo = 0, hi = points.length;
@@ -111,7 +108,7 @@ export function conductorPanel(project, map, beat, esc) {
   const {tempos=[], anchors=[], markers=[]} = project.conductor ?? {};
   const input = (key,value,label) => `<input name="${key}" value="${esc(value)}" aria-label="${label}" required autocomplete="off">`;
   const controls = (group,index,position) => `<div class="cue-tools">
-    <button type="button" data-action="jump-cue" data-beat="${position}" title="この位置へ移動">↦</button>
+    <button type="button" data-action="jump-cue" data-beat="${esc(position)}" title="この位置へ移動">↦</button>
     <button type="submit">${index<0?'追加':'更新'}</button>
     ${index<0?'':`<button type="button" class="text-danger" data-action="remove-cue" aria-label="この設定を削除">×</button>`}
     </div>`;
@@ -122,7 +119,7 @@ export function conductorPanel(project, map, beat, esc) {
       ? `${input('name',point.name,'目印の名前')}${input('value',point.beat ?? point.seconds,'目印の位置')}<select name="unit" aria-label="目印の単位"><option value="beat">拍</option><option value="seconds" ${point.beat==null?'selected':''}>秒</option></select>`
       : `${input('beat',point.beat,'開始からの拍')}${group==='anchors'?input('seconds',point.seconds,'同期する秒数'):input('bpm',point.bpm,'BPM')}`;
     return `<form class="cue-form ${marker?'is-marker':''}" data-group="${group}" data-index="${i}">
-      ${fields}${controls(group,i,position)}
+      ${fields}${controls(group,i,point.beat??position)}
       <small>${i<0?'新規':`${decimal(position).toFixed(3)} 拍 · ${clockLabel(map.beatToSec(position))}`}</small>
     </form>`;
   };

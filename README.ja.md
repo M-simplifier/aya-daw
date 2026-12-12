@@ -1,6 +1,6 @@
 # Aya
 
-[音を聴いて鐘の周期を変えてみる](https://m-simplifier.github.io/aya-daw/) · [Windows 版を入手](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [English](README.md) · [0.3.0 の変更点](docs/releases/v0.3.0.md)
+[二台のピアノを聴き比べる](https://m-simplifier.github.io/aya-daw/) · [Windows 版を入手](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [English](README.md) · [0.4.0 の変更点](docs/releases/v0.4.0.md)
 
 **三度出てくる旋律の、三度目だけを変える。**
 
@@ -8,13 +8,19 @@ Aya は、音符も、音符を生む規則も、演奏するたびに変わる�
 
 [![制作画面で開いた AURORA](https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg)](https://m-simplifier.github.io/aya-daw/)
 
+## 同じファを、いつ弾くか
+
+[二つの時計、一つの星](https://m-simplifier.github.io/aya-daw/) の左右のピアノは同じ譜面を読みます。8秒で左が走り出し、同じファが左右で約3秒ずれて聞こえます。24秒で二人はまた出会います。配布版の `examples/straight.aya` と `examples/orbit.aya` を聴き比べてみてください。
+
+[時計をHaskellで合成する](docs/time.md) · [分数で拍を書く](docs/exact-beats.md) · [余韻ごと区間を抜き出す](docs/audition.md) · [雨と波を作る](docs/field.md) · [低音を唸らせる](docs/fracture.md) · [音を滑らせる](docs/bend.md)
+
 ## 20.8 秒で、鐘が歌い出す
 
 Windows 版の ZIP を書き込み可能なフォルダーに展開し、**Launch.cmd** をダブルクリックしてください。ブラウザーに制作画面が開きます。**AURORA** を選んで Space キーを押します。
 
 ドラムに合わせて八分音符を八つ数えてみてください。鐘が次に鳴るのは、十三個目の八分音符を過ぎたところ。小節の頭と鐘がもう一度そろう 20.8 秒で、合唱がその三音を歌い始めます。声も弦も、弓でこするガラスも、十八のパートすべてを Aya で鳴らしました。
 
-[原曲の WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.3.0/aurora.wav) · [聴きどころと作り方](docs/music.md) · [音源の仕組み](docs/instruments.md)
+[原曲の WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.wav) · [聴きどころと作り方](docs/music.md) · [音源の仕組み](docs/instruments.md)
 
 ## 一度目の歌い出しだけを変える
 

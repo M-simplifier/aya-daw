@@ -11,7 +11,7 @@ voiceBytes, voiceId, voiceTrackId, voiceActive, voiceTrackSlot, voiceOrigin,
   voiceSampleInitialized, voiceTargetFrequency, voiceThirdPhase,
   voiceFilterLowR, voiceFilterBandR, voiceEnvelopeLevel, voiceWobblePhase,
   voiceWobbleTone, voiceWobbleResonance, voiceSynth, voiceOnsetFrame, voiceInstrument :: Int
-voiceBytes = 608
+voiceBytes = voiceOnsetFrame + 8
 voiceId = 0
 voiceTrackId = 8
 voiceActive = 16
@@ -40,15 +40,18 @@ voiceWobblePhase = 176
 voiceWobbleTone = 184
 voiceWobbleResonance = 192
 voiceSynth = 200
-voiceOnsetFrame = 600
+-- Mutually exclusive synthesizers share this zeroed, in-place region.
+-- The piano has the largest state, including its bank of damped partials.
+voiceOnsetFrame = voiceSynth + 256 + 56*48
 
 stateBytes, stateTrackId, statePlanIndex, stateActive, stateGain, statePan,
   stateDelayWrite, stateDelayAge,
   stateFilterG, stateFilterDamping, stateDelayFrames, stateTargetGain,
   stateTargetPan, stateTargetFilterG, stateWobbleStep, stateSynthPmIndex,
   stateSynthFold, stateSynthDrive, stateSynthVowel, stateInstrument,
-  stateDelayTarget, stateSilentWrites, stateVoiceCount, stateScratch :: Int
-stateBytes = stateScratch + controlPeriod * scratchStride
+  stateDelayTarget, stateSilentWrites, stateVoiceCount, stateScratch,
+  stateBendEnabled, stateBendScratch :: Int
+stateBytes = stateBendScratch + controlPeriod * 8
 stateTrackId = 0
 statePlanIndex = 8
 stateActive = 12
@@ -71,7 +74,9 @@ stateSynthPmIndex = 112
 stateSynthFold = 120
 stateSynthDrive = 128
 stateSynthVowel = 136
-stateScratch = 144
+stateBendEnabled = 144
+stateScratch = 152
+stateBendScratch = stateScratch + controlPeriod * scratchStride
 
 -- A span never straddles a control tick, tempo edge, note-on or loop wrap.
 controlPeriod, scratchStride, scratchFilterG, scratchL, scratchR :: Int

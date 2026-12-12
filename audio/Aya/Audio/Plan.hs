@@ -5,6 +5,7 @@ module Aya.Audio.Plan
   , stableId, maxTracks, maxNotes, maxVoices, maxSongVoices, delayCapacity
   , trackStride, noteStride, sampleStride, planHeaderBytes, noteAt, trackAt
   , planTailFrames, preparedSource, preparedBytes, lookupNote, automationValue, automationIntegral
+  , hasBend, fillBendRatios
   , preparedMixer, mixPlanAt, tempoAt, nextTempoFrame, delayAt
   ) where
 
@@ -53,7 +54,7 @@ mixPlanAt plan = plan `plusPtr` flatMixBase
 {-# INLINE mixPlanAt #-}
 
 flatPlanVersion :: Int32
-flatPlanVersion = 4
+flatPlanVersion = 5
 
 automationStride :: Int
 automationStride = 24
@@ -152,7 +153,7 @@ preparePlan source = do
     within "Attack seconds" 0.001 10 (patchAttack patch)
     within "Release seconds" 0.005 20 (patchRelease patch)
     within "Cutoff Hz" 20 20000 (patchCutoff patch)
-    within "Resonance" 0 (if trackInstrument track `elem` [Wobble,Synth] then 1 else 0.95) (patchResonance patch)
+    within "Resonance" 0 (if trackInstrument track `elem` [Wobble,Synth,Fracture] then 1 else 0.95) (patchResonance patch)
     within "Tone" 0 1 (patchTone patch)
     within "Delay send" 0 1 (patchDelaySend patch)
     within "Delay beats" 0.03125 16 (patchDelayBeats patch)
@@ -224,6 +225,7 @@ preparePlan source = do
         && supportsParameter (trackInstrument track) WobbleRate =
           timedRates source (patchWobbleRate (trackPatch track)) points
       | parameter == WobbleRate = integralSamples [(frame, cyclesPerFrame (planTempo source) rate) | (frame,rate) <- points]
+      | parameter == Bend && all ((== 0) . snd) points = []
       | otherwise = [(frame,value,0) | (frame,value) <- points]
       where points = maybe [] automationPoints lane
     findLane _ [] = Nothing
@@ -456,13 +458,69 @@ writeSynthPatch track patch = do
 automationValue :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double -> IO Double
 automationValue plan track lane frame fallback = do
   value <- withAutomationSegment plan track lane frame fallback $ \left right elapsed width ->
-    pure (left + (right-left) * fromIntegral elapsed / fromIntegral width)
+    pure (interpolate left right elapsed width)
   if lane /= WobbleRate then pure value else do
     count <- peekByteOff plan flatTempoCount :: IO Int32
     if count == 0 then pure value else do
       bpm <- tempoAt plan frame
       pure (cyclesPerFrame bpm value)
 {-# INLINE automationValue #-}
+
+interpolate :: Double -> Double -> Frame -> Frame -> Double
+interpolate left right elapsed width = left + (right-left) * fromIntegral elapsed / fromIntegral width
+{-# INLINE interpolate #-}
+
+hasBend :: Ptr Word8 -> IO Bool
+hasBend track = (> 0) <$> (peekByteOff track (flatAutomationRanges+8*fromEnum Bend+4) :: IO Int32)
+{-# INLINE hasBend #-}
+
+-- Evaluate this audio-rate control once per track, before rendering its voices.
+-- The frame belongs to the transport, so a stopped audition holds one value.
+fillBendRatios :: Ptr Word8 -> Ptr Word8 -> Ptr Double -> Frame -> Int32 -> Int -> IO ()
+fillBendRatios !plan !track !output !frame !mode !count
+  | mode == 1 = render 0
+  | otherwise = do
+      !bend <- automationValue plan track Bend frame 0
+      holdBendRatio output (pitchRatio bend) 0 count
+  where
+    boundary index distance = index + fromIntegral (min (fromIntegral (count-index)) distance)
+    render !index
+      | index >= count = pure ()
+      | otherwise = withAutomationPoints plan track Bend (frame+fromIntegral index) (holdBendRatio output 1 index count) $
+          \left right elapsed width -> do
+            !first <- peekByteOff left 8
+            !lastValue <- peekByteOff right 8
+            let !end
+                  | left /= right = boundary index (width-elapsed)
+                  | elapsed < 0 = boundary index (negate elapsed)
+                  | elapsed == 0 = index+1 -- The first point may start a ramp at the next frame.
+                  | otherwise = count
+            if first == lastValue then holdBendRatio output (pitchRatio first) index end
+              else rampBendRatios output first lastValue elapsed width index end
+            render end
+{-# NOINLINE fillBendRatios #-}
+
+holdBendRatio :: Ptr Double -> Double -> Int -> Int -> IO ()
+holdBendRatio !output !value !start !end = write start
+  where
+    write !index
+      | index >= end = pure ()
+      | otherwise = pokeElemOff output index value >> write (index+1)
+{-# NOINLINE holdBendRatio #-}
+
+rampBendRatios :: Ptr Double -> Double -> Double -> Frame -> Frame -> Int -> Int -> IO ()
+rampBendRatios !output !left !right !elapsed !width !start !end = write start elapsed
+  where
+    write !index !distance
+      | index >= end = pure ()
+      | otherwise = do
+          pokeElemOff output index $! pitchRatio (interpolate left right distance width)
+          write (index+1) (distance+1)
+{-# NOINLINE rampBendRatios #-}
+
+pitchRatio :: Double -> Double
+pitchRatio semitones = 2 ** (semitones / 12)
+{-# INLINE pitchRatio #-}
 
 -- Prefix integral of a rate lane in cycles, including constant extrapolation.
 -- Used only when starting a chased voice. Playback advances its own phase.
@@ -476,7 +534,7 @@ automationIntegral plan track start end fallback
         endArea <- at end
         pure (endArea-startArea)
   where
-    at frame = withAutomationPoints plan track WobbleRate frame 0 $ \left right elapsed width -> do
+    at frame = withAutomationPoints plan track WobbleRate frame (pure 0) $ \left right elapsed width -> do
       rate <- peekByteOff left 8 :: IO Double
       nextRate <- peekByteOff right 8 :: IO Double
       prefix <- peekByteOff left 16 :: IO Double
@@ -491,18 +549,18 @@ automationIntegral plan track start end fallback
 withAutomationSegment :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double
                       -> (Double -> Double -> Frame -> Frame -> IO Double) -> IO Double
 withAutomationSegment plan track lane frame fallback apply =
-  withAutomationPoints plan track lane frame fallback $ \left right elapsed width -> do
+  withAutomationPoints plan track lane frame (pure fallback) $ \left right elapsed width -> do
     value <- peekByteOff left 8
     next <- peekByteOff right 8
     apply value next elapsed width
 {-# INLINE withAutomationSegment #-}
 
-withAutomationPoints :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double
-                     -> (Ptr Word8 -> Ptr Word8 -> Frame -> Frame -> IO Double) -> IO Double
+withAutomationPoints :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> IO a
+                     -> (Ptr Word8 -> Ptr Word8 -> Frame -> Frame -> IO a) -> IO a
 withAutomationPoints plan track lane frame fallback apply = do
   let rangeOffset = flatAutomationRanges+fromEnum lane*8
   count <- peekByteOff track (rangeOffset+4) :: IO Int32
-  if count <= 0 then pure fallback else do
+  if count <= 0 then fallback else do
     start <- peekByteOff track rangeOffset :: IO Int32
     offset <- peekByteOff plan flatAutomationOffset :: IO Int64
     let base = plan `plusPtr` (fromIntegral offset + fromIntegral start*automationStride)

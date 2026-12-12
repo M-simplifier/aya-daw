@@ -1,7 +1,10 @@
+import {addBeat,subBeat,compareBeat,limitBeat,gridBeat,beatAt,withBeats,endBeat} from './beats.js';
+
 export const INSTRUMENTS = [
   ['bass', 'ベース'], ['pad', 'パッド'], ['bell', 'ベル'], ['lead', 'リード'],
   ['pluck', 'プラック'], ['kick', 'キック'], ['snare', 'スネア'], ['hat', 'ハット'], ['sample', 'サンプル'],
   ['wobble', 'グロウル'], ['synth', 'シンセ'], ['choir', '合唱'], ['bowed', '擦弦'], ['glass', '弓奏ガラス'],
+  ['piano', 'ピアノ'], ['fracture', 'フラクチャー'],
 ];
 export const DEFAULT_WOBBLE_RATE = 2;
 export const COLORS = ['#79d9cc', '#fcac8a', '#9baafa', '#e2a4de', '#a4cf87', '#f08f9a', '#ecc677', '#81bcf7'];
@@ -36,11 +39,11 @@ export function blankProject() {
 }
 
 export function makePattern(length = 16) {
-  return {id: uid('pattern'), name: '新しい音型', length, notes: [], generator: null, transforms: []};
+  return withBeats({id: uid('pattern'), name: '新しい音型', notes: [], generator: null, transforms: []},{length});
 }
 
 export function makeClip(trackId, pattern, start = 0) {
-  return {id: uid('clip'), trackId, patternId: pattern.id, start, length: pattern.length, transpose: 0, gain: 1};
+  return withBeats({id: uid('clip'), trackId, patternId: pattern.id, transpose: 0, gain: 1},{start,length:beatAt(pattern,'length')});
 }
 
 export function editTrack(project, trackId, changes) {
@@ -58,14 +61,18 @@ export function editClip(project, clipId, changes) {
 export function moveClip(project, clipId, start, trackId, quantum = 0.25) {
   const clip = project.clips.find(c => c.id === clipId);
   if (!clip || !project.tracks.some(t => t.id === trackId)) return project;
-  return editClip(project, clipId, {start: clamp(snap(start, quantum), 0, Math.max(0, project.lengthBeats - clip.length)), trackId});
+  const latest=subBeat(beatAt(project,'lengthBeats'),beatAt(clip,'length'));
+  const next=withBeats({...clip,trackId},{start:limitBeat(gridBeat(start,quantum),0,latest)});
+  return {...project,clips:project.clips.map(c=>c===clip?next:c)};
 }
 
 export function resizeClip(project, clipId, length, quantum = 0.25) {
   const clip = project.clips.find(c => c.id === clipId);
   if (!clip) return project;
-  const remaining = project.lengthBeats - clip.start;
-  return editClip(project, clipId, {length: clamp(snap(length, quantum), Math.min(Math.max(quantum, 0.0625), remaining), remaining)});
+  const remaining = subBeat(beatAt(project,'lengthBeats'),beatAt(clip,'start'));
+  const minimum=limitBeat(gridBeat(Math.max(quantum,.0625),quantum),0,remaining);
+  const next=withBeats(clip,{length:limitBeat(gridBeat(length,quantum),minimum,remaining)});
+  return {...project,clips:project.clips.map(c=>c===clip?next:c)};
 }
 
 function independentSource(pattern, clip, resolved, suffix) {
@@ -73,7 +80,7 @@ function independentSource(pattern, clip, resolved, suffix) {
   const generated = pattern.generator || pattern.transforms?.length;
   if (edited && generated && !resolved) throw new Error('生成を待ってから独立させてください');
   const source = edited && generated
-    ? {...pattern, length:resolved.length, generator:null, transforms:[], notes:resolved.notes}
+    ? withBeats({...pattern,generator:null,transforms:[],notes:resolved.notes},{length:beatAt(resolved,'length')})
     : pattern;
   const copy = {...clone(source), id:uid('pattern'), name:source.name+suffix};
   const ids = new Map();
@@ -109,8 +116,8 @@ export function duplicateClip(project, clipId, independent = false, resolved) {
     source = clip;
     patterns = [...patterns, copy]; patternId = copy.id;
   }
-  const copy = {...source, id: uid('clip'), patternId,
-    start: Math.min(original.start + original.length, Math.max(0, project.lengthBeats - original.length))};
+  const latest=subBeat(beatAt(project,'lengthBeats'),beatAt(original,'length'));
+  const copy = withBeats({...source,id:uid('clip'),patternId},{start:limitBeat(endBeat(original),0,latest)});
   return {project: {...project, patterns, clips: [...project.clips, copy]}, clipId: copy.id};
 }
 
@@ -140,19 +147,30 @@ export function moveNotes(project, patternId, noteIds, beatDelta, pitchDelta, qu
   if (!pattern || pattern.generator || pattern.transforms.length) return project;
   const ids = new Set(noteIds), selected = pattern.notes.filter(n => ids.has(n.id));
   if (!selected.length) return project;
-  const left = Math.min(...selected.map(n => n.start));
-  const right = Math.max(...selected.map(n => n.start + n.duration));
-  const delta = clamp(snap(beatDelta, quantum), -left, pattern.length - right);
+  let delta=0;
+  if (beatDelta) {
+    let left=beatAt(pattern,'length'), right=0;
+    for (const note of selected) {
+      const start=beatAt(note,'start'), end=endBeat(note,'duration');
+      if (compareBeat(start,left)<0) left=start;
+      if (compareBeat(end,right)>0) right=end;
+    }
+    delta=limitBeat(gridBeat(beatDelta,quantum),subBeat(0,left),subBeat(beatAt(pattern,'length'),right));
+  }
   const pitch = clamp(snap(pitchDelta, pitchStep), -Math.min(...selected.map(n => n.pitch)), 127 - Math.max(...selected.map(n => n.pitch)));
   return editPattern(project, patternId, {notes: pattern.notes.map(n => ids.has(n.id)
-    ? {...n, start: n.start + delta, pitch: n.pitch + pitch} : n)});
+    ? withBeats({...n,pitch:n.pitch+pitch},{start:addBeat(beatAt(n,'start'),delta)}) : n)});
 }
 
 export function resizeNote(project, patternId, noteId, duration, quantum = 0.25) {
   const pattern = project.patterns.find(p => p.id === patternId);
   if (!pattern || pattern.generator || pattern.transforms.length) return project;
-  return editPattern(project, patternId, {notes: pattern.notes.map(n => n.id === noteId
-    ? {...n, duration: clamp(snap(duration, quantum), Math.min(Math.max(quantum, 0.03125), pattern.length - n.start), pattern.length - n.start)} : n)});
+  return editPattern(project, patternId, {notes: pattern.notes.map(n => {
+    if(n.id!==noteId)return n;
+    const max=subBeat(beatAt(pattern,'length'),beatAt(n,'start'));
+    const min=limitBeat(gridBeat(Math.max(quantum,.03125),quantum),0,max);
+    return withBeats(n,{duration:limitBeat(gridBeat(duration,quantum),min,max)});
+  })});
 }
 
 export function adjustVelocity(project, patternId, noteIds, delta) {
@@ -173,8 +191,8 @@ export function removeNotes(project, patternId, noteIds) {
 export function putAutomation(project, trackId, parameter, points) {
   const track = project.tracks.find(t => t.id === trackId);
   if (!track) return project;
-  const unique = new Map(points.map(point => [point.beat, point]));
-  const lane = {parameter, points: [...unique.values()].sort((a, b) => a.beat - b.beat)};
+  const unique = new Map(points.map(point => [beatAt(point,'beat'),point]));
+  const lane = {parameter, points:[...unique.values()].sort((a,b)=>compareBeat(beatAt(a,'beat'),beatAt(b,'beat')))};
   return editTrack(project, trackId, {automation: [...track.automation.filter(a => a.parameter !== parameter), lane]});
 }
 

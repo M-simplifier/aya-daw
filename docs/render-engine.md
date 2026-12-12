@@ -152,3 +152,5 @@ with maximum error zero. Resetting its FIFO at the reorder produced a
 maximum difference of approximately 2.58 × 10⁻⁶. This control tests sensitivity
 to lost echo state. The hash comparisons cover more instruments but share
 the earlier engine's musical assumptions.
+
+For offline playback of arbitrary passages, see [DSP checkpoints](rewind.md) and [the audition command](audition.md).

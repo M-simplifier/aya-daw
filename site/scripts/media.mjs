@@ -53,26 +53,72 @@ const run = (program, args) => execFileSync(program, args, { windowsHide:true, m
 function render(exe, ffmpeg, name, scratch, inputs) {
   const project = path.join(scratch, name + '.aya');
   const wave = path.join(scratch, name + '.wav');
-  const mp3 = name + '.mp3';
   if (!inputs) {
     const score = name + '.score.json';
     run(exe, ['build', path.join(scratch, score), project]);
     inputs = {score, scoreSHA256:hash(readFileSync(path.join(scratch, score)))};
   }
   run(exe, ['render', project, wave]);
-  const pcm = inspectWave(readFileSync(wave));
+  return encode(ffmpeg, name, wave, scratch, inputs);
+}
+
+function encode(ffmpeg, name, wave, scratch, inputs) {
+  const mp3 = name + '.mp3';
+  const bytes = readFileSync(wave);
+  const pcm = inspectWave(bytes);
   // The release WAV keeps the full tail. The web preview ends after the
   // final sung D, fading the quiet decay before several seconds of silence.
   const trim = name==='aurora' ? ['-t','171','-af','afade=t=out:st=170.6:d=0.4'] : [];
   const previewFrames = trim.length ? 171 * pcm.sampleRate : pcm.frames;
   assert.ok(previewFrames<=pcm.frames);
-  run(ffmpeg, ['-nostdin', '-v', 'error', '-i', wave, ...trim, '-map_metadata', '-1', '-codec:a', 'libmp3lame',
+  run(ffmpeg, ['-nostdin', '-y', '-v', 'error', '-i', wave, ...trim, '-map_metadata', '-1', '-codec:a', 'libmp3lame',
     '-b:a', '256k', '-id3v2_version', '0', '-write_id3v1', '0', '-write_xing', '1',
     '-fflags', '+bitexact', path.join(scratch, mp3)]);
   const encoded = readFileSync(path.join(scratch, mp3));
   checkMp3(encoded, previewFrames);
   console.log(name, pcm.frames, pcm.sha256);
   return { ...inputs, pcm, file:mp3, previewFrames, sha256:hash(encoded) };
+}
+
+// The public examples are an explicit allowlist. Never scan the session's
+// output folder for possible submissions.
+export const downloadable = {
+  'orbit.score.json':'orbit.score.json', 'orbit.weave.json':'orbit.weave.json',
+  'second-swell.json':'field/second-swell.json'
+};
+
+function peaks(wav) {
+  const start = wav.indexOf('data',36)+8;
+  const values = Array.from({length:120}, (_,i) => {
+    let peak = 0;
+    for (let p=start+i*4800*6; p<start+(i+1)*4800*6; p+=3)
+      peak = Math.max(peak,Math.abs(wav.readIntLE(p,3)));
+    return peak;
+  });
+  const maximum = Math.max(...values);
+  return values.map(p=>Math.round(100*p/maximum));
+}
+
+function features(ffmpeg, scratch, {orbit,straight,swell}) {
+  const take = (name,wav,...sources) => encode(ffmpeg,name,wav,scratch,{
+    examples:Object.fromEntries(sources.map(s=>[s,hash(sample(s))]))
+  });
+  const music = {
+    orbit:take('orbit',orbit,'orbit.score.json','orbit.weave.json'),
+    straight:take('straight',straight,'orbit.score.json'),
+    'second-swell':take('second-swell',swell,'field/second-swell.json')
+  };
+  assert.equal(music['second-swell'].pcm.frames,12*48000);
+  music['second-swell'].peaks = peaks(readFileSync(swell));
+  for (const [file,input] of Object.entries(downloadable)) writeFileSync(path.join(assets,file),sample(input));
+  for (const {file} of Object.values(music)) copyFileSync(path.join(scratch,file),path.join(assets,file));
+  return music;
+}
+
+export function refreshFeatures(ffmpeg,scratch,wavs) {
+  const media = JSON.parse(read('media-sources.json'));
+  Object.assign(media.music,features(ffmpeg,scratch,wavs));
+  writeFileSync(path.join(assets,'media-sources.json'),json({...media,version}));
 }
 
 function renderPairs(exe, ffmpeg, scratch) {
@@ -118,6 +164,15 @@ function update(exe, ffmpeg) {
     for (const {file,score} of Object.values(music)) {
       for (const item of [file,score].filter(Boolean)) copyFileSync(path.join(scratch, item), path.join(assets, item));
     }
+    const tmp = name=>path.join(scratch,name);
+    const input = name=>path.join(repo,'examples',name);
+    run(exe,['build',input('orbit.score.json'),tmp('straight.aya')]);
+    run(exe,['weave',tmp('straight.aya'),input('orbit.weave.json'),tmp('orbit.aya')]);
+    for(const name of ['orbit','straight']) run(exe,['render',tmp(name+'.aya'),tmp(name+'.wav')]);
+    run(exe,['field','render',input('field/second-swell.json'),tmp('second-swell.wav')]);
+    Object.assign(music,features(ffmpeg,scratch,{
+      orbit:tmp('orbit.wav'),straight:tmp('straight.wav'),swell:tmp('second-swell.wav')
+    }));
     const screenshots = ['aya-studio.jpg','aya-ai.jpg','aya-mixer.jpg'].map(file=>({file,sha256:assetHash(file)}));
     writeFileSync(path.join(assets, 'media-sources.json'), json({version, screenshots, music}));
   } finally {

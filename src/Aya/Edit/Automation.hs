@@ -29,6 +29,8 @@ fallback track parameter = case parameter of
   Drive -> Audio.synthDrive synth
   Vowel -> Audio.synthVowel synth
   Expression -> 0.6
+  Pedal -> 0
+  Bend -> 0
   where
     patch = trackPatch track
     synth = patchSynth patch
@@ -98,8 +100,8 @@ writeCurve compiled scope track parameter requested = do
     ensure (length merged <= 4096) "points" "capacity" "A lane may hold 4096 points including boundary levels."
     ensure (strict frames) "points" "automation-frames"
       "Two automation points coincide after frame conversion. Leave at least one frame between points."
-    ensure (all survivesSave merged) "points" "automation-precision"
-      "This boundary cannot round-trip as a project point. Use a nearby decimal beat."
+    ensure (all (fitsWrittenBeat . pointBeat) merged) "points" "automation-precision"
+      "This beat exceeds the project precision limit. Use a simpler fraction."
   pure track {trackAutomation = if same then lanes else if any ((==parameter) . automationParameter) lanes
                                then map replace lanes else lanes ++ [newLane]}
   where
@@ -109,7 +111,6 @@ writeCurve compiled scope track parameter requested = do
     strict xs = and (zipWith (<) xs (drop 1 xs))
     limits = if parameter == Gain then (0,2) else Audio.parameterRange (audioParameter parameter)
     legalValue p = pointValue p >= fst limits && pointValue p <= snd limits
-    survivesSave p = let t = pointBeat p in fromDecimal (beats t) == t
 
 curveChanges :: Compilation -> Scope -> Track -> [Value]
 curveChanges compiled scope track =

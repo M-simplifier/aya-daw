@@ -198,11 +198,18 @@ validateAutomation lengthBeats path automation =
 validatePattern :: Pattern -> [DomainError]
 validatePattern patternValue =
   check (patternLength patternValue <= 0 || patternLength patternValue > 1024) path "pattern-length" "音型の長さは0より大きく1,024拍以内です。"
-  ++ concatMap (validateNote path (patternLength patternValue)) (patternNotes patternValue)
+  ++ precision path (fitsWrittenBeat (patternLength patternValue))
+  ++ concatMap validateWritten (patternNotes patternValue)
   ++ maybe [] (validateGenerator path) (patternGenerator patternValue)
   ++ check (length (patternTransforms patternValue) > 32) path "transform-capacity" "変形は音型ごとに32個以内です。"
   ++ concatMap (validateTransform path) (patternTransforms patternValue)
-  where path = at "patterns" (patternId patternValue)
+  where
+    path = at "patterns" (patternId patternValue)
+    validateWritten note = validateNote path (patternLength patternValue) note
+      ++ precision (path <> ".notes." <> unId (noteId note))
+           (fitsWrittenBeat (noteStart note) && fitsWrittenBeat (noteDuration note))
+    precision location fits = check (not fits) location "beat-precision"
+      "保存できる精度を超えています。より簡単な分数で指定してください。"
 
 validateNote :: Text -> Beat -> Note -> [DomainError]
 validateNote path lengthBeats note =

@@ -10,6 +10,7 @@ import qualified Data.ByteString as Bytes
 import Data.Either (isLeft)
 import Data.Text (Text)
 import qualified Data.Vector.Storable as V
+import FractureChecks (fractureChecks)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
@@ -32,14 +33,16 @@ main = withSystemTempDirectory "aya-voices" $ \scratch -> do
     (eitherDecode "\"expression\"" == Right Project.Expression &&
      encode Project.Expression == "\"expression\"" && Project.audioParameter Project.Expression == Expression)
   check "the legacy synth keeps all of its original lanes"
-    (filter (supportsParameter Synth) [minBound .. maxBound] == [Gain,Pan,Cutoff,WobbleRate,PmIndex,Fold,Drive,Vowel])
+    (filter (supportsParameter Synth) [minBound .. maxBound] == [Gain,Pan,Cutoff,WobbleRate,PmIndex,Fold,Drive,Vowel,Bend])
   check "the legacy ordinals are unchanged"
-    (map fromEnum [Bass,Pad,Bell,Lead,Pluck,Kick,Snare,Hat,Sample,Wobble,Synth] == [0..10])
+    (map fromEnum [Bass,Pad,Bell,Lead,Pluck,Kick,Snare,Hat,Sample,Wobble,Synth,Choir,Bowed,Glass] == [0..13])
   forM_ [(Pad,Expression), (Bowed,Vowel), (Glass,Vowel), (Choir,Fold), (Choir,Drive)] $ \(kind,parameter) ->
     check "reject a lane belonging to another instrument"
       (isLeft (validateAudioPlan (fixture kind 0.5 [constant parameter 0.5])))
   vowelChecks render
-  putStrLn "Voice checks passed (score tags, control scope, stereo WAV, pitch, motion, vowels, bow contact and release)."
+  pianoChecks render
+  fractureChecks scratch
+  putStrLn "Voice checks passed (tags, control scope, WAV, pitch, vowels, bow contact, hammer, pedal, bass and release)."
 
 type Audition = AudioPlan -> IO (Signal,Signal)
 
@@ -147,3 +150,55 @@ vowelChecks render = do
   vowelChange <- mid <$> render (fixture Choir 0 [slide])
   check "mouth moves without a new note"
     (relativeFront (V.slice 33600 14400 vowelChange) > 3*relativeFront (V.slice 4800 14400 vowelChange))
+
+pianoChecks :: Audition -> IO ()
+pianoChecks render = do
+  check "piano and pedal survive score conversion"
+    (eitherDecode "\"piano\"" == Right Project.Piano && encode Project.Piano == "\"piano\""
+      && Project.audioInstrument Project.Piano == Piano && instrumentFromName "piano" == Just Piano
+      && eitherDecode "\"pedal\"" == Right Project.Pedal && encode Project.Pedal == "\"pedal\""
+      && Project.audioParameter Project.Pedal == Pedal)
+  check "pedal belongs to piano" (filter (\i -> supportsParameter i Pedal) [minBound..maxBound] == [Piano]
+    && parameterRange Pedal == (0,1) && not (supportsParameter Piano Expression))
+  let key hz velocity lanes = AudioPlan 120 66000 1 Nothing
+        [AudioTrack "keys" Piano 0.7 0 False patch Nothing lanes]
+        [AudioNote "touch" "keys" 0 9600 hz velocity] []
+      patch = defaultPatch {patchAttack=0.001,patchRelease=1.8,patchDelaySend=0,
+        patchTone=0.54,patchCutoff=15500,patchResonance=0.05}
+      play velocity lanes = render (key 220.375 velocity lanes)
+      strike = V.slice 320 7200 . mid
+      edge x = power (V.zipWith (-) x (V.drop 1 x)) / power x
+      tailPower = power . V.slice 29120 7680 . mid
+  forM_ [1.01,-0.01,0/0] $ \bad ->
+    check "reject invalid damper travel" (isLeft (validateAudioPlan (key 220 0.6 [constant Pedal bad])))
+  weak <- strike <$> play 0.26 []
+  strong <- strike <$> play 0.92 []
+  check "a harder strike changes the normalized spectrum and the level"
+    (edge strong > 1.4*edge weak && power strong > 10*power weak)
+  bass <- strike <$> render (key 55 0.74 [])
+  treble <- strike <$> render (key 784 0.74 [])
+  check "the third partial leads in the bass while the treble carries the fundamental"
+    (atHz 165 bass > 1.5*atHz 55 bass && atHz 784 treble > 8*atHz 2352 treble)
+  closed <- play 0.68 []
+  shut <- play 0.68 [constant Pedal 0]
+  half <- play 0.68 [constant Pedal 0.5]
+  open@(l,r) <- play 0.68 [constant Pedal 1]
+  check "pedal starts up" (closed == shut)
+  check "partial damping lies strictly between full damping and open strings"
+    (tailPower open > 8*tailPower half && tailPower half > 8*tailPower closed)
+  check "sound survives in mono with a spatially distinct aftersound"
+    (tailPower open > 1e-5 && power (V.zipWith (-) l r) > 1e-3*power (mid open))
+  let early = V.slice 9200 9600 (mid open)
+  check "score pitch is present after the hammer and key are gone" (atHz 220.375 early > 4*atHz 315 early)
+  bent <- play 0.68 [constant Pedal 1,Automation Bend [(0,0),(9200,0),(15100,7)]]
+  let later = V.slice 18240 9600 (mid bent)
+  check "a pedal-held note follows a pitch change after note-off"
+    (atHz 330.2 later > 4*atHz 220.375 later)
+  caught <- play 0.68 [Automation Pedal [(0,1),(14500,1),(15000,0),(18100,0),(18600,1)]]
+  missed <- play 0.68 [Automation Pedal [(0,0),(25700,0),(26200,1)]]
+  check "re-pedalling can save a partial decay but cannot revive a muted key"
+    (tailPower open > 4*tailPower caught && tailPower caught > 100*tailPower missed)
+  forM_ [8,27.5,55,4186,20000] $ \hz -> do
+    x <- strike <$> render (key hz 0.92 [])
+    check "all registers, including the admitted extremes, render" (power x > 1e-8)
+  putStrLn ("Piano normalized difference power (p, f) = " ++ show (edge weak,edge strong))

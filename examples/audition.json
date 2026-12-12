@@ -1,0 +1,19 @@
+{
+  "windows": [
+    {
+      "label": "Before and after Reflection",
+      "start": {"unit": "cue", "name": "Reflection", "offset": {"unit": "beats", "value": "-1/2"}},
+      "end": {"unit": "cue", "name": "Reflection", "offset": {"unit": "beats", "value": "1/2"}}
+    },
+    {
+      "label": "Iris opens",
+      "start": {"unit": "seconds", "value": 1},
+      "end": {"unit": "cue", "name": "Iris opens", "offset": {"unit": "frames", "value": 12000}}
+    },
+    {
+      "label": "Opening beat",
+      "start": {"unit": "frames", "value": 0},
+      "end": {"unit": "beats", "value": 1}
+    }
+  ]
+}

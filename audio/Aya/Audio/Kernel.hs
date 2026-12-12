@@ -6,19 +6,24 @@ module Aya.Audio.Kernel
   , resetRuntime, processTappedBlock, tapCount, trackTap, busTap, rawMasterTap
   , publishMeters
   , VoiceSnapshot(..), voiceSnapshot
+  , withOfflineRuntime, captureHistory, historyBound
   ) where
 
 import Aya.Audio.Layout
+import qualified Aya.Audio.Checkpoint as Checkpoint
 import qualified Aya.Audio.Mix as Mix
 import qualified Aya.Audio.Mix.Runtime as Mix
 import Aya.Audio.Oscillator (sineSize, sineSample, sineUnit, wrapPhase, advancePhase, polyBlep)
 import Aya.Audio.Plan
-import Aya.Audio.Types (Frame, Instrument(Wobble,Synth), Parameter(Gain,Pan,Cutoff,WobbleRate), sampleRate)
+import qualified Aya.Audio.Types as Audio
+import Aya.Audio.Types (Frame, Instrument(Wobble,Synth,Piano,Fracture), Parameter(Gain,Pan,Cutoff,WobbleRate), sampleRate)
 import Aya.Audio.Synth (mixSynth, updateSynthControls)
+import Aya.Audio.Fracture (mixFracture)
+import Aya.Audio.Piano (pianoSample, updatePedal)
 import Aya.Audio.Voices (expressiveInstrument, expressiveSample, updateExpression)
 import Aya.Audio.Wobble (wobbleSource)
 import Control.Exception (bracket)
-import Control.Monad (when)
+import Control.Monad (when, zipWithM)
 import Data.Bits
 import Data.Int
 import Data.Word
@@ -39,11 +44,22 @@ data Runtime = Runtime
   }
 
 withRuntime :: (Runtime -> IO a) -> IO a
-withRuntime action =
+withRuntime = allocateRuntime PreTouch
+
+-- An audio device benefits from touching every delay page up front. A
+-- short offline excerpt may never visit most of the 64 four-second rings.
+-- Let the allocator provide zeroed pages without an explicit full sweep.
+withOfflineRuntime :: (Runtime -> IO a) -> IO a
+withOfflineRuntime = allocateRuntime OnDemand
+
+data DelayMemory = PreTouch | OnDemand
+
+allocateRuntime :: DelayMemory -> (Runtime -> IO a) -> IO a
+allocateRuntime policy action =
   bracket (callocBytes transportBytes) free $ \transport ->
   bracket (callocBytes (maxVoices*voiceBytes)) free $ \voices ->
   bracket (callocBytes (maxTracks*stateBytes)) free $ \tracks ->
-  bracket (mallocBytes delayBytes) free $ \delays ->
+  bracket allocateDelays free $ \delays ->
   bracket (callocBytes (maxTracks*4)) free $ \trackSlots ->
   bracket (callocBytes (maxTracks*4)) free $ \installedSlots ->
   bracket (callocBytes (maxTracks*4)) free $ \mixingSlots ->
@@ -51,13 +67,70 @@ withRuntime action =
   bracket (callocBytes (tapCount*8)) free $ \meters ->
   Mix.withMixRuntime $ \mixer ->
   bracket (mallocArray (sineSize+1)) free $ \sineTable -> do
-    fillBytes delays 0 delayBytes
+    case policy of
+      PreTouch -> fillBytes delays 0 delayBytes
+      OnDemand -> pure ()
     let initialize !index | index > sineSize = pure ()
                           | otherwise = pokeElemOff sineTable index (sin (2*pi*fromIntegral index/fromIntegral sineSize)) >> initialize (index+1)
     initialize 0
     action Runtime{transport,voices,tracks,delays,trackSlots,sineTable,
                    installedSlots,mixingSlots,soundingSlots,meters,mixer}
-  where delayBytes = maxTracks*delayCapacity*2*4
+  where
+    delayBytes = maxTracks*delayCapacity*2*4
+    allocateDelays = case policy of
+      PreTouch -> mallocBytes delayBytes
+      OnDemand -> callocBytes delayBytes
+
+-- A tempo change can expose samples older than the *current* delay. Every
+-- slew stays between its endpoints, so the slowest tempo bounds every read.
+delayLimits :: PreparedPlan -> [Int]
+delayLimits prepared = map (limit . Audio.trackPatch) (Audio.planTracks source)
+  where
+    source = preparedSource prepared
+    slowest = foldl' min (Audio.planTempo source) (map snd (Audio.planTempoEvents source))
+    limit patch
+      | Audio.patchDelaySend patch == 0 = 0
+      | otherwise = fromIntegral (delayAt slowest (Audio.patchDelayBeats patch))
+
+historyBound :: PreparedPlan -> Int
+historyBound prepared =
+  transportBytes + maxVoices * (voiceBytes+4) +
+  sum [stateScratch + 8*limit | limit <- delayLimits prepared] +
+  Mix.mixHistoryBound (preparedMixer prepared)
+
+-- Only for a single immutable, non-looping plan. Track assignment, installed
+-- order and the sine table come from a fresh install of that very plan.
+-- mixingSlots and track scratch are rewritten per span. Meters never feed DSP.
+captureHistory :: PreparedPlan -> Runtime -> IO (Checkpoint.Snapshot Runtime)
+captureHistory prepared runtime = do
+  -- Only the schedule prefix and its named voices are consulted by a
+  -- linear bounce. startVoice always initializes a vacant slot in full.
+  sounding <- fromIntegral <$> readI (transport runtime) transportVoiceCount
+  active <- mapM voiceHistory [0..sounding-1]
+  strips <- zipWithM trackHistory [0..] (delayLimits prepared)
+  processors <- Mix.mixHistory (preparedMixer prepared) (mixer runtime)
+  Checkpoint.capture runtime
+    ([Checkpoint.region transport 0 transportBytes,
+      Checkpoint.region soundingSlots 0 (sounding * 4)] ++
+     active ++ concat strips ++ map (Checkpoint.within mixer) processors)
+  where
+    voiceHistory index = do
+      slot <- fromIntegral <$> peekElemOff (soundingSlots runtime) index
+      pure (Checkpoint.region voices (slot * voiceBytes) voiceBytes)
+    trackHistory index limit = do
+      slot <- fromIntegral <$> peekElemOff (trackSlots runtime) index
+      let state = trackState runtime slot
+          controls = Checkpoint.region tracks (slot * stateBytes) stateScratch
+          segment (first,n) =
+            Checkpoint.region delays (8 * (slot * delayCapacity + first)) (8 * n)
+      age <- fromIntegral <$> readI state stateDelayAge
+      cursor <- fromIntegral <$> readI state stateDelayWrite
+      lag <- readD state stateDelayFrames
+      -- The next read may move back by one. Every later increase is paid
+      -- for by one new write while the ring is live, so no older cell can
+      -- be exposed. An empty ring starts a new history.
+      let count = min age (min limit (round lag + 1))
+      pure (controls : map segment (Checkpoint.ringSlices delayCapacity cursor count))
 
 readD :: Ptr Word8 -> Int -> IO Double
 readD = peekByteOff
@@ -215,6 +288,8 @@ installPlan runtime@Runtime{trackSlots,transport} plan = do
               let synthChanged = existing >= 0 && previousInstrument /= instrument
                     && (previousInstrument >= synthOrdinal || instrument >= synthOrdinal)
               writeI state stateInstrument instrument
+              bent <- hasBend track
+              writeI state stateBendEnabled (if bent then 1 else 0)
               when synthChanged (beginTransition transport)
               updateVoiceControls plan track state instrument position
               writeI state statePlanIndex (fromIntegral index); writeI state stateActive 1
@@ -535,7 +610,7 @@ processTappedBlock runtime@Runtime{transport} plan output frameCount taps = do
               writeD transport transportTempo bpm
             width <- if mode /= 1 then pure remaining else
               spanWidth runtime plan frame remaining tempoCount
-            mixing <- prepareTracks runtime width
+            mixing <- prepareTracks runtime plan frame mode width
             renderVoices runtime plan width
             let mix !index
                   | index >= width = pure ()
@@ -649,10 +724,12 @@ updateControls runtime plan frame bpm = do
 
 updateVoiceControls :: Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Int32 -> Frame -> IO ()
 updateVoiceControls plan track state instrument frame = do
-  when (instrument == wobbleOrdinal || instrument == synthOrdinal) $ do
+  let hasSynth = instrument == synthOrdinal || instrument == fractureOrdinal
+  when (instrument == wobbleOrdinal || hasSynth) $ do
     fallback <- readD track flatWobbleStep
     automationValue plan track WobbleRate frame fallback >>= writeD state stateWobbleStep
-  when (instrument == synthOrdinal) (updateSynthControls plan track state frame)
+  when hasSynth (updateSynthControls plan track state frame)
+  when (instrument == pianoOrdinal) (updatePedal plan track state frame)
   when (expressiveInstrument instrument) (updateExpression plan track state frame)
 {-# INLINE updateVoiceControls #-}
 
@@ -684,8 +761,8 @@ advanceSilent state width = do
   writeD state stateDelayFrames (delay + max (-distance) (min distance (fromIntegral target-delay)))
 {-# INLINE advanceSilent #-}
 
-prepareTracks :: Runtime -> Int -> IO Int
-prepareTracks runtime@Runtime{transport,installedSlots,mixingSlots} width = do
+prepareTracks :: Runtime -> Ptr Word8 -> Frame -> Int32 -> Int -> IO Int
+prepareTracks runtime@Runtime{transport,installedSlots,mixingSlots} plan frame mode width = do
   count <- readI transport transportTrackCount
   let collect !index !needed
         | index >= fromIntegral count = pure needed
@@ -698,6 +775,12 @@ prepareTracks runtime@Runtime{transport,installedSlots,mixingSlots} width = do
               then advanceSilent state width >> collect (index+1) needed
               else do
                 pokeElemOff mixingSlots needed slot
+                when (voicesN > 0) $ do
+                  bent <- readI state stateBendEnabled
+                  when (bent /= 0) $ do
+                    trackIndex <- readI state statePlanIndex
+                    let track = trackAt plan (fromIntegral trackIndex)
+                    fillBendRatios plan track (bendScratch state) frame mode width
                 g <- readD state stateFilterG; targetG <- readD state stateTargetFilterG
                 let initialize !k !currentG
                       | k >= width = writeD state stateFilterG currentG
@@ -710,6 +793,10 @@ prepareTracks runtime@Runtime{transport,installedSlots,mixingSlots} width = do
                 collect (index+1) (needed+1)
   collect 0 0
 {-# INLINE prepareTracks #-}
+
+bendScratch :: Ptr Word8 -> Ptr Double
+bendScratch state = castPtr (state `plusPtr` stateBendScratch)
+{-# INLINE bendScratch #-}
 
 renderVoices :: Runtime -> Ptr Word8 -> Int -> IO ()
 renderVoices runtime@Runtime{transport,soundingSlots} plan width = do
@@ -744,6 +831,7 @@ renderVoice runtime plan voice width = do
   velocity <- readD voice voiceVelocity
   tone <- readD track flatTone
   instrument <- readI track flatInstrument
+  bent <- (/= 0) <$> readI state stateBendEnabled
   damping <- readD state stateFilterDamping
   -- A held audition uses maxBound as its gate. Avoid adding a release to it.
   let remaining | forcedRelease >= 0 = ceiling releaseFrames - forcedRelease
@@ -777,11 +865,18 @@ renderVoice runtime plan voice width = do
                 mix voiceLeft voiceRight = do
                   left <- readD scratch scratchL; right <- readD scratch scratchR
                   writeD scratch scratchL (left+voiceLeft); writeD scratch scratchR (right+voiceRight)
+            -- Keep note retuning and the independent track bend separate.
+            !pitch <- if bent then do
+              ratio <- peekElemOff (bendScratch state) index
+              pure (min 20000 (nextFrequency*ratio))
+              else pure nextFrequency
             case instrument of
               kind | kind == synthOrdinal -> do
-                mixSynth (sineTable runtime) plan track state scratch (voice `plusPtr` voiceSynth) age nextFrequency envelope velocity
+                mixSynth (sineTable runtime) plan track state scratch (voice `plusPtr` voiceSynth) age pitch envelope velocity
+              kind | kind == fractureOrdinal -> do
+                mixFracture (sineTable runtime) plan track state scratch voice age pitch envelope velocity
               kind | kind == wobbleOrdinal -> do
-                (root,body) <- renderWobble runtime plan track state voice age nextFrequency tone
+                (root,body) <- renderWobble runtime plan track state voice age pitch tone
                 g <- readD scratch scratchFilterG
                 let low = root*envelope*velocity
                     mids = body*envelope*velocity
@@ -789,7 +884,7 @@ renderVoice runtime plan voice width = do
                 bodyRight <- filterSample voice voiceFilterLowR voiceFilterBandR g (sqrt 2) mids
                 mix (low+bodyLeft) (low+bodyRight)
               _ -> do
-                (sourceLeft,sourceRight) <- instrumentSample runtime plan track state voice instrument age releaseAge nextFrequency tone
+                (sourceLeft,sourceRight) <- instrumentSample runtime plan track state voice instrument age releaseAge pitch tone
                 g <- readD scratch scratchFilterG
                 filteredLeft <- filterSample voice voiceFilterLowL voiceFilterBandL g damping (sourceLeft*envelope*velocity)
                 filteredRight <- if mono then pure filteredLeft else
@@ -797,7 +892,7 @@ renderVoice runtime plan voice width = do
                 mix filteredLeft filteredRight
             writeD voice voiceEnvelopeLevel envelope
             frames (index+1) nextFrequency
-  if continuous instrument && frequency == targetFrequency && forcedRelease < 0
+  if not bent && continuous instrument && frequency == targetFrequency && forcedRelease < 0
       && firstAge+fromIntegral width <= duration && fromIntegral (firstAge+1) >= attackFrames
     then do
       sustain runtime state voice width instrument frequency tone velocity damping
@@ -873,9 +968,11 @@ continuousWave runtime kind tone dt phase phase2 phase3 = do
       pure (Stereo x x)
 {-# INLINE continuousWave #-}
 
-wobbleOrdinal, synthOrdinal :: Int32
+wobbleOrdinal, synthOrdinal, pianoOrdinal, fractureOrdinal :: Int32
 wobbleOrdinal = fromIntegral (fromEnum Wobble)
 synthOrdinal = fromIntegral (fromEnum Synth)
+pianoOrdinal = fromIntegral (fromEnum Piano)
+fractureOrdinal = fromIntegral (fromEnum Fracture)
 
 renderWobble :: Runtime -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
              -> Frame -> Double -> Double -> IO (Double,Double)
@@ -974,6 +1071,9 @@ instrumentSample runtime plan track state voice instrument age releaseAge freque
     kind | expressiveInstrument kind -> do
       noise <- nextNoise voice
       expressiveSample (sineTable runtime) state voice kind age releaseAge frequency tone noise
+    kind | kind == pianoOrdinal -> do
+      noise <- nextNoise voice
+      pianoSample (sineTable runtime) state voice age releaseAge frequency tone noise
     _ -> samplePCMFrame plan track voice frequency
 {-# INLINE instrumentSample #-}
 

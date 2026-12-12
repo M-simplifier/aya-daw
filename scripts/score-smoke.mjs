@@ -33,6 +33,35 @@ function waveAsset() {
   return wave;
 }
 
+async function checkClocks(scratch) {
+  const source = path.resolve(import.meta.dirname, '../examples/orbit.score.json');
+  const clocks = path.resolve(import.meta.dirname, '../examples/orbit.weave.json');
+  const read = async name => JSON.parse(await fs.readFile(path.join(scratch, name), 'utf8'));
+  const apply = (input, request, output, status) => run(['weave', input, request, output], scratch, status);
+  const save = request => fs.writeFile(path.join(scratch, 'clock.json'), JSON.stringify(request));
+  run(['build', source, 'straight.aya'], scratch);
+  const {report} = apply('straight.aya', clocks, 'orbit.aya');
+  assert.deepEqual(report, {clips: 4, changedNotes: 270});
+  const original = await read('straight.aya');
+  const played = await read('orbit.aya');
+  assert.deepEqual(played.project.patterns, original.project.patterns);
+  assert.notDeepEqual(played.project.clips, original.project.clips);
+
+  // Touch changes velocity irreversibly. With timing alone the inverse restores the score.
+  const {parts} = JSON.parse(await fs.readFile(clocks, 'utf8'));
+  const timing = parts.map(({touch, ...part}) => part);
+  await save({parts: timing});
+  apply('straight.aya', 'clock.json', 'timed.aya');
+  await save({parts: timing.map(part => ({...part, inverse: !part.inverse}))});
+  apply('timed.aya', 'clock.json', 'returned.aya');
+  assert.deepEqual(await read('returned.aya'), original);
+
+  await save({parts: [parts[0], parts[0]]});
+  assert.equal(apply('straight.aya', 'clock.json', 'orbit.aya', 1)[0].code, 'duplicate-clip');
+  assert.deepEqual(await read('orbit.aya'), played);
+  return report;
+}
+
 async function checkMotifs(schema, scratch) {
   assert.deepEqual(schema.required.motif, ['unit', 'cells', 'pitches']);
   assert.ok(schema.optional.pattern.includes('motif'));
@@ -81,10 +110,10 @@ async function checkMotifs(schema, scratch) {
 
   // Independent hand-written beat intervals and the same melodic/dynamic order on both cell grids.
   const expected = [
-    [[0, 1.25, 74, 0.94], [5/3, 1, 77.25, 0.78], [3, 0.5, 72, 0.87], [11/3, 0.25, 69, 0.7]],
-    [[0, 0.5, 74, 0.94], [2/3, 0.25, 77.25, 0.78], [1, 1.25, 72, 0.87], [8/3, 1, 69, 0.7]],
-    [[0, 5/3, 36, 0.91], [8/3, 5/6, 36, 0.55]],
-    [[0, 1/3, 62, 0.8], [2/3, 1/3, 65, 0.8]],
+    [[0, 1.25, 74, 0.94], ['5/3', 1, 77.25, 0.78], [3, 0.5, 72, 0.87], ['11/3', 0.25, 69, 0.7]],
+    [[0, 0.5, 74, 0.94], ['2/3', 0.25, 77.25, 0.78], [1, 1.25, 72, 0.87], ['8/3', 1, 69, 0.7]],
+    [[0, '5/3', 36, 0.91], ['8/3', '5/6', 36, 0.55]],
+    [[0, '1/3', 62, 0.8], ['2/3', '1/3', 65, 0.8]],
     []
   ];
   for (const [index, pattern] of project.patterns.entries()) {
@@ -92,15 +121,11 @@ async function checkMotifs(schema, scratch) {
     assert.ok(!Object.hasOwn(pattern, 'motif'));
     assert.equal(pattern.notes.length, expected[index].length);
     for (const [noteIndex, note] of pattern.notes.entries()) {
-      const [start, duration, pitch, velocity] = expected[index][noteIndex];
-      assert.ok(Math.abs(note.start - start) < 2e-12, `${pattern.id} onset ${noteIndex}: ${note.start}`);
-      assert.ok(Math.abs(note.duration - duration) < 2e-12, `${pattern.id} duration ${noteIndex}: ${note.duration}`);
-      assert.deepEqual([note.pitch, note.velocity], [pitch, velocity]);
+      assert.deepEqual([note.start, note.duration, note.pitch, note.velocity], expected[index][noteIndex],
+        `${pattern.id} note ${noteIndex}`);
     }
   }
   assert.deepEqual(project.patterns[2].notes.map(note => note.id), ['score.note.3.1', 'score.note.3.3']);
-  const pulseAnswer = project.patterns[2].notes[1];
-  assert.equal(pulseAnswer.start + pulseAnswer.duration, 3.5);
   assert.deepEqual(run(['inspect', output], scratch), summary);
   run(['build', input, output], scratch);
   assert.deepEqual(await read(output), saved);
@@ -118,19 +143,18 @@ async function checkMotifs(schema, scratch) {
   await fs.writeFile(path.join(scratch, 'decimal-boundary.score.json'), decimalSource, 'utf8');
   const decimalBuilt = run(['build', 'decimal-boundary.score.json', 'decimal-boundary.aya'], scratch);
   assert.deepEqual(run(['inspect', 'decimal-boundary.aya'], scratch), decimalBuilt);
+  const savedBoundary = JSON.parse(await read('decimal-boundary.aya')).project.patterns[0];
+  assert.equal(savedBoundary.length, '33333333333333333/100000000000000000');
+  assert.equal(savedBoundary.notes[0].duration, savedBoundary.length);
 
   const report = run(['render', output, 'turn-and-answer.wav'], scratch);
   const wave = await read('turn-and-answer.wav');
   assert.ok(report.peak > 0.001 && report.clippedSamples === 0);
   const reference = structuredClone(envelope);
-  // Render the same beat math written by hand with in-range decimal intervals.
-  // Give gate-one intervals their common exact decimal boundary in project JSON.
-  const projectNotes = expected.map(notes => notes.map(note => [...note]));
-  projectNotes[2][1][1] = 0.8333333333333335;
-  projectNotes[3][1][1] = 0.3333333333333334;
+  // Render the same beat math written by hand as ordinary project notes.
   for (const [index, pattern] of reference.project.patterns.entries()) {
     pattern.notes = pattern.notes.map((note, n) => {
-      const [start, duration, pitch, velocity] = projectNotes[index][n];
+      const [start, duration, pitch, velocity] = expected[index][n];
       return {id: note.id, start, duration, pitch, velocity};
     });
   }
@@ -164,6 +188,52 @@ async function checkMotifs(schema, scratch) {
     assert.deepEqual(await read(output), saved);
   }
   return {authored: summary.authoredNotes, resolved: summary.resolvedNotes, matchesHandwrittenWave: true};
+}
+
+async function checkExactBeats(schema, scratch) {
+  const score = structuredClone(schema.example);
+  score.tempo = 128;
+  score.bars = 1;
+  score.tracks[0].automation = [{parameter: 'gain', points: [['1/3', 0.5]]}];
+  score.patterns[0] = {id: 'motif', length: '2/3', notes: [['7/24', 0.125, 60, 0.8]]};
+  score.clips = [{track: 'lead', pattern: 'motif', at: 0, length: '2/3'}];
+  const write = (name, value) => fs.writeFile(path.join(scratch, name), JSON.stringify(value));
+  const read = (name) => fs.readFile(path.join(scratch, name));
+  await write('exact-beat.score.json', score);
+  run(['build', 'exact-beat.score.json', 'exact-beat.aya'], scratch);
+  const original = await read('exact-beat.aya');
+  const {project} = JSON.parse(original);
+  assert.equal(project.patterns[0].notes[0].start, '7/24');
+  assert.equal(project.patterns[0].notes[0].duration, 0.125);
+  assert.equal(project.patterns[0].length, '2/3');
+  assert.equal(project.clips[0].length, '2/3');
+  assert.equal(project.tracks[0].automation[0].points[0].beat, '1/3');
+
+  // 48,000 * 60 / 128 = 22,500 frames per beat. 7/24 is the half-even tie
+  // between 6562 and 6563. The historical decimal is just above the tie.
+  await write('beat-scope.json', {trackId: 'lead',start: '7/24',end: 1});
+  const exact = run(['query', 'exact-beat.aya', 'beat-scope.json'], scratch);
+  assert.equal(exact.notes[0].start, '7/24');
+  assert.equal(exact.startFrame, 6562);
+  const legacy = original.toString('utf8').replace('"7/24"', '0.2916666666666667');
+  await fs.writeFile(path.join(scratch, 'legacy-beat.aya'), legacy);
+  await write('beat-scope.json', {trackId: 'lead',start: 0.2916666666666667,end: 1});
+  const legacyQuery = run(['query', 'legacy-beat.aya', 'beat-scope.json'], scratch);
+  assert.equal(legacyQuery.notes[0].start, '2916666666666667/10000000000000000');
+  assert.equal(legacyQuery.startFrame, 6563);
+
+  const mixer = run(['mixer', 'exact-beat.aya'], scratch);
+  await write('beat-mixer.json', mixer);
+  run(['mixer', 'exact-beat.aya', 'beat-mixer.json', 'exact-resaved.aya'], scratch);
+  run(['mixer', 'legacy-beat.aya', 'beat-mixer.json', 'legacy-resaved.aya'], scratch);
+  assert.deepEqual(await read('exact-resaved.aya'), original);
+  for (const kind of ['exact','legacy']) {
+    run(['render', `${kind}-beat.aya`, `${kind}-beat.wav`], scratch);
+    run(['render', `${kind}-resaved.aya`, `${kind}-resaved.wav`], scratch);
+    assert.deepEqual(await read(`${kind}-beat.wav`), await read(`${kind}-resaved.wav`));
+  }
+  assert.notDeepEqual(await read('exact-beat.wav'), await read('legacy-beat.wav'));
+  return {exactFrame: exact.startFrame, legacyFrame: legacyQuery.startFrame};
 }
 
 async function checkContour(schema, scratch) {
@@ -337,8 +407,10 @@ try {
   assert.equal(run(['unknown'], scratch, 2)[0].code, 'usage');
   assert.deepEqual((await fs.readdir(path.join(scratch, '出力'))).sort(), ['全体.wav', '本編.aya']);
   const motif = await checkMotifs(schema, scratch);
+  const beatRoundTrip = await checkExactBeats(schema, scratch);
   const contours = await checkContour(schema, scratch);
-  console.log(JSON.stringify({project: built.title, notes: built.resolvedNotes, wave, motif, contours, restrictedPath: true}));
+  const clocks = await checkClocks(scratch);
+  console.log(JSON.stringify({project: built.title, notes: built.resolvedNotes, wave, motif, beatRoundTrip, contours, clocks, restrictedPath: true}));
 } finally {
   await fs.rm(scratch, {recursive: true, force: true});
 }

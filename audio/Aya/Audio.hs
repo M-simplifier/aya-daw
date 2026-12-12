@@ -7,6 +7,7 @@ module Aya.Audio
   , sendTransport, readEngineStatus, audition, auditionKey, releaseAudition, panic
   , runAudioWorker, validateAudioPlan, decodeWave, renderWav
   , RenderTarget(..), streamAudio, renderLength
+  , SeekStats(..), streamWindows, SeekIndex, buildSeekIndex, seekFrames, streamIndexed
   , runAudioSelfTest, runAudioDeviceTest
   ) where
 

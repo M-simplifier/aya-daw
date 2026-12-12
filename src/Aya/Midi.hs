@@ -3,7 +3,7 @@ module Aya.Midi (importMidi, exportMidi) where
 
 import Aya.Compile
 import qualified Aya.Conductor as Clock
-import Aya.Project
+import Aya.Project hiding (Bend)
 import Control.Monad (foldM, unless, when)
 import Data.Binary.Get hiding (label, remaining)
 import Data.Binary.Put
@@ -189,7 +189,8 @@ importEvent state event = case eventMessage event of
       finishedNotes=[Finished note (eventTick event) | note <- openNotes state,openChannel note == channel] ++ finishedNotes state}
 
 gmInstrument :: Int -> Instrument
-gmInstrument program | program >= 32 && program <= 39 = Bass
+gmInstrument program | program >= 0 && program <= 3 = Piano
+                     | program >= 32 && program <= 39 = Bass
                      | program >= 40 && program <= 43 = Bowed
                      | program >= 52 && program <= 54 = Choir
                      | program >= 88 && program <= 95 = Pad
@@ -272,6 +273,7 @@ programFor instrument = case instrument of
   Bass -> 38; Pad -> 89; Bell -> 10; Lead -> 81; Pluck -> 24; Sample -> 24
   Kick -> 0; Snare -> 0; Hat -> 0; Wobble -> 39; Synth -> 81
   Choir -> 52; Bowed -> 42; Glass -> 98
+  Piano -> 0; Fracture -> 38
 
 percussionKey :: Instrument -> Maybe Int
 percussionKey instrument = case instrument of

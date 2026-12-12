@@ -1,0 +1,7 @@
+{
+  "seconds": 1.2,
+  "seed": 4610729,
+  "gestures": [
+    {"id":"eave-1","source":"drop","at":0.41,"seconds":0.4,"pan":-0.56,"distance":0.63,"brightness":0.32}
+  ]
+}

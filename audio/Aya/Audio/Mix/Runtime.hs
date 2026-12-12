@@ -5,12 +5,14 @@
 module Aya.Audio.Mix.Runtime
   ( MixRuntime, mixPlanBytes, writeMixPlan, checkMixPlan, mixEnabled, mixBusCount
   , withMixRuntime, installMix, resetMix, writeMixTrack, finishMix, readMixTrack, readMixBus
+  , mixHistory, mixHistoryBound
   ) where
 
+import Aya.Audio.Checkpoint (Region, region, ringSlices)
 import Aya.Audio.Mix.Graph
 import Aya.Audio.Mix.DSP
 import Control.Exception (bracket)
-import Control.Monad (forM_, when)
+import Control.Monad (forM, forM_, when)
 import Data.Bits (setBit, testBit)
 import Data.Word (Word8, Word64)
 import Foreign (Ptr, mallocBytes, free, fillBytes, plusPtr, peekByteOff, pokeByteOff, peekElemOff, pokeElemOff)
@@ -175,6 +177,28 @@ data MixRuntime = MixRuntime
 
 stateSlots :: Int
 stateSlots = maxSpatial + maxInserts
+
+-- The graph, bindings and stage identities are constant for a linear bounce.
+-- All inputs are consumed and all signals overwritten in topological order.
+-- Only processor state and the rings of live spatial slots cross a frame.
+mixHistoryBound :: MixPlan -> Int
+mixHistoryBound plan = stateSlots * stateBytes +
+  sum [4 * lineHistory line | (_,bank) <- spatialBanks plan, line <- bank]
+
+spatialBanks :: MixPlan -> [(Int,[DelayLine])]
+spatialBanks plan =
+  [(i,bank) | (i,stage) <- zip [0..] (concatMap nodeRack (graphNodes plan))
+            , let bank = delayLines (stageProcessor stage), not (null bank)]
+
+mixHistory :: MixPlan -> MixRuntime -> IO [Region MixRuntime]
+mixHistory plan m = do
+  banks <- forM (spatialBanks plan) $ \(stage,bank) -> do
+    slot <- peekElemOff (bindings m) stage
+    age <- readI (states m) (slot * stateBytes)
+    pure [region rings (slot * ringBytes + 4 * (lineStart line + start)) (4*n)
+         | line <- bank
+         , (start,n) <- ringSlices (lineCapacity line) age (min age (lineHistory line))]
+  pure (region states 0 (stateSlots * stateBytes) : concat banks)
 
 withMixRuntime :: (MixRuntime -> IO a) -> IO a
 withMixRuntime action =

@@ -15,7 +15,7 @@ launcher selects an available IPv4 loopback port and opens its actual URL.
 - GET /api/bootstrap -> {project,resolved,instruments,engine,version,capabilities}. Project schema below. `capabilities.midi` and `keyboardGate` describe implemented routes.
 - POST /api/compile, body full Project -> {project, resolved, warnings}. Resolved notes are canonical UI projection and preview. Invalid project leaves current sound intact.
 - POST /api/materialize, body {project,patternId} -> the same compile response with that pattern converted to direct notes.
-- POST /api/transport -> {action:"play"|"pause"|"stop"|"seek", beat?:number}. Play uses last accepted compile. Loop settings are in project.
+- POST /api/transport -> {action:"play"|"pause"|"stop"|"seek", beat?:Beat}. Play uses last accepted compile. Loop settings are in project.
 - GET /api/status -> {playing,beat,peakL,peakR,engine:{available,backend,sampleRate,bufferFrames,underruns,message}}.
 - POST /api/audition, body {trackId,pitch,velocity,duration}, auditions a bounded note. Pitch has the same units as Note.pitch and duration is seconds.
 - For a held key, POST /api/audition with {kind:"on",eventId,trackId,pitch,velocity,timestampMs?,sequence?}; release with {kind:"off",eventId,timestampMs?,sequence?}. Events reach the native queue in HTTP submission order and apply at the next audio block. Timestamps do not claim sample-accurate hardware recording.
@@ -29,7 +29,7 @@ launcher selects an available IPv4 loopback port and opens its actual URL.
 - POST /api/midi/import, body {name,data:base64}, returns {project,warnings}. POST /api/midi/export, body Project, returns {files:[{name,url}],warnings}.
 - POST /api/shutdown closes the local app and audio worker; `Close.cmd` uses this route.
 
-## Studio services in 0.3
+## Studio services
 
 | Route | Input | Result |
 | --- | --- | --- |
@@ -46,6 +46,9 @@ Status adds `frame` and `sampleRate`. During an audition the engine uses the can
 The project may have a [conductor](conductor.md), [mixer](mixer.md), integer `silenceFrame` and [sparse occurrence edits](edit.md) on a clip. Older readers may discard them. `schema score` describes the **input score** accepted by the CLI. The stored project has its own shape. Use `mixer` or `conductor` with just a project filename to extract that section and with two extra paths to replace the section in a new file.
 
 ## Project JSON v1
+
+A [Beat](exact-beats.md) is a JSON number or a rational string such as `"7/24"`. Preserve fractions when passing an edited project between tools. A [clock](time.md) maps both ends of a note before frame rounding.
+
 
 All IDs are persistent unique strings. Beats are quarter-note units. Tick quantization at boundary may use rational internal time; sample conversion happens once. Pitch is semitone units relative to MIDI 0, including fractions; tuning maps scale/step generators into this continuous pitch or Hz without rounding. Notes and transformations can be expressed directly without MIDI hardware.
 
@@ -91,9 +94,9 @@ fragments receive distinct IDs. Probability is deterministic for a note ID and
 seed, so linked clip repetitions share the same resolved pattern. Linked edits
 affect all referring clips; making a source independent allocates new IDs.
 
-Resolved = {patterns:[{id,length,notes:[Note]}], notes:[{id,trackId,clipId,start,duration,pitch,frequency,velocity}], lengthBeats:number}.
+Resolved = {patterns:[{id,length,notes:[Note]}], notes:[{id,trackId,clipId,start,duration,pitch,frequency,velocity}], lengthBeats:Beat}.
 Track instrument IDs are `bass`, `pad`, `bell`, `lead`, `pluck`, `kick`, `snare`,
-`hat`, `sample`, `wobble`, `synth`, `choir`, `bowed` and `glass`. The optional `patch.wobbleRate` is a finite number
+`hat`, `sample`, `wobble`, `synth`, `choir`, `bowed`, `glass`, `piano` and `fracture`. See [piano and pedal](instruments.md), [Fracture](fracture.md) and [pitch bends](bend.md). The optional `patch.wobbleRate` is a finite number
 from 0.5 to 4 cycles per quarter note. The default is 2. Wobble uses `tone`
 for the metallic bite, `resonance` for formant emphasis and `cutoff` for
 the upper layers. The instrument starts its cycle at each note onset.

@@ -1,5 +1,6 @@
-import {clamp,snap} from './model.js';
+import {clamp} from './model.js';
 import {api} from './api.js';
+import {withBeats,gridBeat,limitBeat,readBeat,beatAt,compareBeat,decimal} from './beats.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const color = value => /^#[0-9a-f]{6}$/i.test(value) ? value : '#7cc4c3';
@@ -50,13 +51,15 @@ export function drawClips(lanes, clips, notes, origins) {
 }
 
 export function selectRange(from,to,quantum,length) {
-  const fit = n => clamp(snap(n,quantum||.000001),0,length);
+  const fit = n => limitBeat(gridBeat(n,quantum||.000001),0,length);
   const start = fit(Math.min(from,to)), end = fit(Math.max(from,to));
-  return end>start ? {start,end} : null;
+  const result=withBeats({},{start,end});
+  return result.end>result.start ? result : null;
 }
 
 export function exportForm(project, range) {
-  const {start,end} = range ?? project.loop;
+  const target=range??project.loop;
+  const start=beatAt(target,'start'),end=beatAt(target,'end');
   const choose=(kind,rows)=>rows.map(r=>`<label><input type="checkbox" data-export-kind="${kind}" value="${esc(r.id)}">${kind==='bus'?'BUS · ':''}${esc(r.name??r.id)}</label>`).join('');
   return `<div class="field-row">
     <label class="field"><span>書き出す区間</span><select id="export-mode">
@@ -70,8 +73,8 @@ export function exportForm(project, range) {
     <div id="export-fields" hidden>
       <div class="field-row">
         <label class="field"><span>単位</span><select id="export-unit"><option value="beats">拍</option><option value="seconds">秒</option><option value="frames">フレーム</option></select></label>
-        <label class="field"><span>開始（曲頭が0）</span><input id="export-start" type="number" step="any" min="0" value="${start}"></label>
-        <label class="field"><span>終了（含まない）</span><input id="export-end" type="number" step="any" min="0" value="${end}"></label>
+        <label class="field"><span>開始（曲頭が0）</span><input id="export-start" type="text" value="${esc(start)}"></label>
+        <label class="field"><span>終了（含まない）</span><input id="export-end" type="text" value="${esc(end)}"></label>
       </div>
       <div class="field-row" id="export-context">
         <label class="field"><span>前に残すフレーム数</span><input type="number" min="0" id="export-before" value="0"></label>
@@ -100,8 +103,9 @@ export function readExport(form) {
   }
   const request = {mode,format,targets};
   if (mode!=='project') {
-    const start = get('start').valueAsNumber, end = get('end').valueAsNumber;
-    if (!(start>=0 && end>start)) throw new Error('書き出す範囲の開始と終了を確認してください');
+    const start=readBeat(get('start').value), end=readBeat(get('end').value);
+    if (compareBeat(start,end)>=0) throw new Error('書き出す範囲の開始と終了を確認してください');
+    if(get('unit').value==='frames'&&(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)))throw new Error('フレーム番号は整数で指定してください');
     request.range = {unit:get('unit').value,start,end};
     if (mode==='range') request.context = {beforeFrames:get('before').valueAsNumber,afterFrames:get('after').valueAsNumber};
     else {
@@ -139,7 +143,8 @@ export function configureExport(form,map) {
   };
   unit.onchange = ()=>{
     for (const field of ['start','end']) {
-      const input = form.querySelector('#export-'+field), v = input.valueAsNumber;
+      const input = form.querySelector('#export-'+field), v=decimal(input.value);
+      if(!Number.isFinite(v))continue;
       const s = previous==='beats'?map.beatToSec(v):previous==='frames'?v/48000:v;
       input.value = unit.value==='beats'?Number(map.secToBeat(s).toFixed(8)):unit.value==='frames'?Math.round(s*48000):Number(s.toFixed(9));
     }

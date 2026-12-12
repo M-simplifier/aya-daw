@@ -86,4 +86,25 @@ const phrase = ok('propose','fold.aya',example('edit-phrase'));
 assert.deepEqual(phrase.changes.map(c=>c.kind).sort(),['automation','delete','insert','update']);
 ok('apply','fold.aya',save('phrase.json',phrase.request),'fold-revised.aya');
 assert.equal(read('fold-revised.aya').project.tracks[1].automation.find(l=>l.parameter==='pan').points.length,4);
-console.log('PASS linked repeats, draft, PCM before/after, acceptance, conflict, undo and mixed phrase',work);
+
+const answer = {trackId:'answer',start:12,end:16};
+const answerBefore = ok('query',song,save('answer-scope.json',answer));
+const reply = ok('propose',song,save('answer-draft.json',{
+  scope:answer, revision:answerBefore.revision,
+  operations:[{op:'transpose',id:answerBefore.notes[0].id,semitones:-2}]
+}));
+const merged = ok('merge',song,save('merge.json',{proposals:[proposal,reply.request]}));
+assert.deepEqual(ok('merge',song,save('reverse.json',{proposals:[reply,proposal.request]})),merged);
+assert.deepEqual(merged.changes.map(c=>c.after.id).sort(),[after.id,answerBefore.notes[0].id].sort());
+const mergedFile = save('merged-proposal.json',merged);
+ok('preview',song,mergedFile,listen,'take-merged');
+ok('apply',song,mergedFile,'duet.aya');
+ok('export','duet.aya',listen,'merged-accepted');
+const duet = readFileSync(join(work,'take-merged/master.wav'));
+assert.ok(duet.equals(readFileSync(join(work,'merged-accepted/master.wav'))));
+assert.ok(!duet.equals(b), 'The other track changes the merged mix');
+assert.ok(duet.subarray(0,prior).equals(a.subarray(0,prior)), 'The earlier attacks are unchanged');
+assert.deepEqual(read(song),original);
+rejected('merge-note-conflict','merge',song,save('overlap.json',{proposals:[proposal,proposal.request]}));
+rejected('revision-conflict','merge','duet.aya','merge.json');
+console.log('PASS linked repeats, PCM audition, acceptance, conflict, undo, mixed phrase and proposal merge',work);

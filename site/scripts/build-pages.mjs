@@ -5,6 +5,7 @@ import { version, site } from './media.mjs';
 import { choices, circuit, firstVoice } from './music.mjs';
 import { grid, star } from './score-art.mjs';
 import { guide } from './guide.mjs';
+import { clocks, tide } from './clocks.mjs';
 
 const base = 'https://m-simplifier.github.io/aya-daw/';
 const repository = 'https://github.com/M-simplifier/aya-daw';
@@ -40,11 +41,13 @@ function home({t, root, assets, dev}) {
     ['mixer',t('ミキサー','Mixer'),t('合唱を二つの残響に送る量を、右のパネルで調整します。','The choir channel with separate send levels for two reverbs on the right.')]
   ];
   return `<main id="main">
-  <section class="cover" aria-labelledby="headline" id="listen">
+  ${clocks({t,version,root,assets,dev,track})}
+  ${tide({t,root,assets,dev,track})}
+  <section class="cover archive" aria-labelledby="chime-title" id="aurora">
     <div class="wrap sleeve">
       <div class="pitch">
-        <p class="tag">${t('Windows用のオープンソースDAW','Open-source music studio for Windows')} <span>/</span> v${version}</p>
-        <h1 id="headline">${t('鐘はいつ、<br>1拍目に戻る？','When does the bell<br>return to beat one?')}</h1>
+        <p class="tag">150 BPM <span>/</span> AURORA</p>
+        <h2 id="chime-title">${t('鐘はいつ、<br>1拍目に戻る？','When does the bell<br>return to beat one?')}</h2>
         <p class="lead">${t('Ayaで、4拍子の曲に八分音符13個おきに鳴る鐘を置きました。三つの音が再び小節の頭で鳴るはずの瞬間、歌声が旋律を引き継ぎます。','In Aya, we set a three-note chime to repeat every thirteen eighth notes in 4/4. Listen for the voice that takes over when the tune returns to the downbeat.')}</p>
       </div>
       <figure class="record">
@@ -88,9 +91,24 @@ function home({t, root, assets, dev}) {
           ${scenes.map(([id,title,alt],i) => `<a href="${assets}aya-${id}.jpg" data-caption="${alt}" aria-current="${i===0}">${title}</a>`).join('')}
         </div>
         <a class="full" href="${assets}aya-studio.jpg" aria-label="${t('制作画面を原寸で見る','Open full-size screenshot')}"><img src="${assets}aya-studio.jpg" width="1600" height="1000" loading="lazy" alt="${scenes[0][2]}"></a>
-        <figcaption><span aria-live="polite">${scenes[0][2]}</span><a class="full" href="${assets}aya-studio.jpg">${t('拡大','Full size')} ${arrow}</a></figcaption>
+        <figcaption><span><small>Aya 0.3</small> · <span class="description" aria-live="polite">${scenes[0][2]}</span></span><a class="full" href="${assets}aya-studio.jpg">${t('拡大','Full size')} ${arrow}</a></figcaption>
       </figure>
       <div class="essays">
+        <article>
+          <h3>${t('鍵盤から指を離したら。','Let go of the keys')}</h3>
+          <p>${t('ピアノで同じ六つの音を三度弾いてみましょう。最初はペダルを踏まず、次は半分、最後は深く。指を離して高いソを弾いたとき、低いラはまだ聞こえますか。','Play the same six piano notes three times. Try a dry bar, a half pedal, then a deep pedal. When you lift your fingers and play the high G, can you still hear the low A?')}</p>
+          <a href="${source}docs/instruments.md">${t('ペダルを試す3小節の譜面','A three-bar pedal study')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('ベースに母音を歌わせる。','Make a bass talk')}</h3>
+          <p>${t('音源を「破砕」にして、試奏で低いファ（F1）を長く伸ばします。母音が行ったり来たりするのを聴いたら、今度は同じ音を短く何度も。頭の「ガッ」が拍を刻みます。','Choose 破砕 (Fracture) and hold a low F1. Listen for the vowel opening and closing. Tap the same key in short bursts and the consonant at the start becomes a rhythm.')}</p>
+          <a href="${source}docs/fracture.md">${t('4小節で音の動きを変える','Make four bars with Fracture')} ${arrow}</a>
+        </article>
+        <article>
+          <h3>${t('伸ばした弦を半音下げる。','Bend a held string')}</h3>
+          <p>${t('弓を返さずに音を半音下げ、そっと戻す。ピッチベンドの線を描くと、そのトラックで鳴っている音が一緒に曲がります。独奏の弦だけを動かすなら、伴奏とトラックを分けましょう。','Dip a sustained bowed note by a semitone and ease it back. The bend affects every sounding note in a track. Give the solo string its own track to keep the accompaniment steady.')}</p>
+          <a href="${source}docs/bend.md">${t('音の高さを動かす4点','A bend in four points')} ${arrow}</a>
+        </article>
         <article>
           <h3>${t('音の高さも、音色も。','Between the keys')}</h3>
           <p>${t('半音の間も使えます。たとえば譜面に60.25と書くと、ドより25セント高い音になります。音の立ち上がりや余韻、母音の響きも調整できます。','Set the pitch to 60.25 to hear a note 25 cents above middle C. Shape the attack and release, then draw out the vowel sounds of a synthesizer.')}</p>
@@ -135,7 +153,7 @@ function home({t, root, assets, dev}) {
     </div>
     <ol>
       <li><h3>${t('フォルダーごと展開する','Extract the whole ZIP')}</h3><p>${t('書き込みできる場所に展開し、<code>Launch.cmd</code> をダブルクリックします。ブラウザーに制作画面が開きます。音を鳴らすのはPC上で動く専用のプログラムです。','Extract it to a writable folder. Double-click <code>Launch.cmd</code> to open the editor in your browser. A separate program on your PC plays the music.')}</p></li>
-      <li><h3>${t('『AURORA』を開く','Open AURORA')}</h3><p>${t('「AURORA」を押して開き、「再生」で聴きます。上の色のついた部分を選ぶと、下の鍵盤に音符が並びます。譜面のJSONを使う場合は、','Select AURORA, then press 再生 (Play). Pick a colored clip to see its notes in the piano roll below. To start from a JSON score instead, use the ')}<a href="${dev}#build">${t('コマンドで変換','score compiler')}</a>${t('してください。','.')}</p></li>
+      <li><h3>${t('二台のピアノを聴く','Open the piano duet')}</h3><p>${t('「開く」で <code>examples/orbit.aya</code> を選び、「再生」を押します。左右のピアノの色がついた部分を選ぶと、下の鍵盤に音符が並びます。','Choose 開く (Open), select <code>examples/orbit.aya</code> and press 再生 (Play). Pick a colored clip to see that piano’s notes in the piano roll below.')} <a href="${dev}#weave">${t('譜面から時計を作り直す','Rebuild the clocks from the score')} →</a></p></li>
       <li><h3>${t('編集を残す','Keep your changes')}</h3><p>${t('「保存」で次に編集する .aya を、「書き出す」で聴くためのWAVを作ります。終了するときは、保存してから <code>Close.cmd</code> を実行します。','Use 保存 (Save) to keep an editable .aya and 書き出す (Export) to make a WAV for listening. After saving, run <code>Close.cmd</code> to quit.')}</p></li>
     </ol>
   </section>
@@ -174,11 +192,11 @@ function page(route) {
   const dev = musician + 'developers/';
   const peer = root + (isJa?'en/':'') + (technical?'developers/':'');
   const section = technical?'developers/':'';
-  const title = technical ? t('Aya 開発者ガイド | 13の周期とHaskellの音声処理','Aya for developers | From thirteen eighth notes to Haskell audio')
+  const title = technical ? t('Aya 開発者ガイド | Haskellで二台のピアノの時間を変える','Aya for developers | Two clocks for one score in Haskell')
    : t('Aya | Windowsで作曲するオープンソースのDAW','Aya | Open-source music studio for Windows');
   const description = technical
-    ? t('Ayaで書いた三音が、Haskellのコードでどのように演奏時刻と周波数に変わるかを追います。譜面のビルド、音符を指定した変更案、イベントから編曲する手順も試せます。','Follow a three-note phrase through Aya’s Haskell compiler and audio engine. Build an editable score, check a proposed edit and turn game events into a playable arrangement.')
-    : t('AyaはWindowsで動くオープンソースの音楽制作ソフトです。繰り返す音型や微分音で作曲し、曲をWAVに書き出せます。オリジナル曲『AURORA』を聴いて譜面を開けます。','Compose with repeating patterns and microtones in Aya, a free, open-source music studio for Windows. Listen to AURORA, change the timing of a chime and download its score.');
+    ? t('同じ譜面に二つの時計を与え、左右のピアノが離れて再会する曲をHaskellで作ります。音符の時刻と強さを変える仕組み、波と息の合成、編集や試聴のコマンドを紹介します。','Set two pianos on separate clocks in Aya. Follow the Haskell code that moves notes and samples dynamics, synthesize waves and breath, and try the commands yourself.')
+    : t('AyaはWindowsで動く音楽制作ソフトです。同じ譜面を二つの時計で演奏したピアノ曲を聴き比べ、譜面をダウンロードできます。波音がレの音になる作品や、微分音の作曲も試せます。','Hear two pianos play the same score on different clocks. Download their score, explore a synthesized seascape and compose in Aya, an open-source music studio for Windows.');
   const context = {t, root, musician, dev, assets, source, version, repository, comparison, track, esc, arrow};
   return `<!doctype html>
 <html lang="${lang}">

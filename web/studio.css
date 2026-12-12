@@ -56,7 +56,7 @@ summary { cursor: pointer; }
 .section-toolbar { gap: 7px; padding: 0 11px; }
 .section-toolbar button { padding: 4px 6px; font-size: 12px; }
 .section-toolbar .ai-action { color: #c9b9ff; background: #302945; border: 1px solid #625282; font-weight: 600; padding: 4px 10px; }
-.ai-action::before { content: "✦"; margin-right: 6px; color: #dcc7ff; }
+.ai-action::before { content: "笨ｦ"; margin-right: 6px; color: #dcc7ff; }
 #focus-arrangement,#focus-editor { color: var(--muted); font-size: 11px; }
 .section-toolbar .compact-label { font-size: 11px; }
 .track-column { background: #181e2b; }
@@ -107,6 +107,10 @@ summary { cursor: pointer; }
 .piano-key.black { background: #293346; color: var(--muted); }
 .piano-key.c { background: #d3dff0; color: #10131c; }
 .piano-key:hover { background: var(--voice-color); color: #151b27; }
+.dense-rows .piano-key { font-size: 0; }
+.dense-rows .piano-key.c { font-size: 9px; }
+.dense-rows .note { height: calc(var(--pitch-px) - 1px); border: 0; border-radius: 1px; font-size: 0; }
+.dense-rows .note:hover { outline: 1px solid white; }
 .note { color: #111822; height: calc(var(--pitch-px) - 2px); min-width: 3px; display: flex; align-items: center; background: var(--voice-color); border: 1px solid color-mix(in srgb,var(--voice-color) 65%,white); font: min(10px,calc(var(--pitch-px) - 4px))/1 var(--mono); }
 .note.generated { background: color-mix(in srgb,var(--voice-color) 69%,#384356); color: #10131c; border-color: var(--voice-color); }
 .note.selected,.note.generated.selected { background: #fff3cc; color: #151b27; border-color: white; box-shadow: 0 0 0 1px var(--accent); }
@@ -293,3 +297,51 @@ dialog .dialog-actions button { padding: 7px 13px; }
   #app:has(#mixer-root:not([hidden])) { min-height: 0; }
   .file-actions .open-aurora { display: none; }
 }
+
+/* Playable gestures and editable studies. */
+.new-voices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 17px 0 6px; }
+.new-voices button { text-align: start; padding: 13px; background: var(--bg); border: 1px solid var(--line); }
+.new-voices button:is(:hover,[aria-pressed=true]) { border-color: var(--teal); background: color-mix(in srgb,var(--teal) 9%,var(--bg)); }
+.new-voices b { display: block; margin-bottom: 4px; color: var(--teal); font-size: 15px; }
+.new-voices button+button b { color: var(--accent); }
+.new-voices span { white-space: normal; color: var(--muted); }
+.timbre .voice-choices button { min-width: 0; padding-inline: 2px; flex: auto; }
+.vowel-picker>span { white-space: nowrap; color: var(--muted); font-size: 11px; }
+.touch button { font-family: var(--mono); }
+.study-actions { display: flex; gap: 6px; margin: 9px 0; }
+.study-actions button { white-space: nowrap; flex: auto; }
+.fracture-map { width: 100%; cursor: crosshair; touch-action: none; user-select: none; }
+.fracture-tip { display: flex; justify-content: space-between; margin: 11px 0 6px; font-size: 12px; }
+.fracture-tip span { color: var(--muted); font-size: 11px; }
+.fracture-map,.study-score svg { display: block; width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; margin-bottom: 9px; }
+.fracture-map text,.study-score text { font: 11px var(--mono); fill: var(--muted); }
+.study-score { margin: 14px 0; }
+.study-form { display: grid; grid-template-columns: 1.6fr repeat(3,1fr); gap: 8px; }
+.study label { font-size: 12px; color: var(--muted); }
+.piano-study .study-form label:nth-child(2) { color: var(--accent); }
+.piano-study .study-form label:nth-child(3) { color: var(--teal); }
+.study select { display: block; width: 100%; margin-top: 5px; }
+.study .borrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.study .borrow select { flex: 1; min-width: 0; margin: 0; }
+.study-pedal,.study-place,.study-place label { display: flex; align-items: center; gap: 10px; }
+.study-pedal { margin-top: 18px; }
+.study-pedal input { flex: 1; }
+.study-pedal output { width: 4ch; color: var(--accent); font: 12px var(--mono); }
+.study-place { margin-top: 14px; gap: 24px; border-top: 1px solid var(--line); padding-top: 12px; }
+.study-place input[type=number] { width: 72px; }
+.study-place input[type=checkbox] { margin: 0; }
+#note-start,#note-duration,[data-beat],[data-auto-beat] { font-family: var(--mono); }
+#note-start,#note-duration { width: 70px; }
+.auto-chart { touch-action: none; }
+.auto-chart .reference { stroke: var(--muted); stroke-dasharray: 2 2; }
+.auto-chart line { stroke: var(--line); }
+.auto-chart polyline { stroke: var(--voice-color); }
+.auto-chart .accent-dot { fill: var(--voice-color); }
+.auto-view { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.auto-view span { flex: 1; font-size: 11px; color: var(--muted); }
+.auto-view span,.inspector-note { overflow-wrap: anywhere; }
+.auto-labels { display: grid; grid-template-columns: 1fr 1fr 22px; gap: 6px; }
+.auto-view button { border: 1px solid var(--line); font-size: 11px; }
+.auto-brush { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.auto-brush button { font-size: 12px; padding: 6px; flex: 1; border: 1px solid var(--line); color: var(--voice-color); }
+.auto-chart text { font-size: 10px; fill: var(--muted); }

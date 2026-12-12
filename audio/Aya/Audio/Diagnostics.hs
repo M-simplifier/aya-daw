@@ -15,6 +15,7 @@ import Control.Concurrent (runInBoundThread)
 import Control.Exception (bracket,finally)
 import Control.Monad (forM_,when,unless)
 import Data.Int (Int32)
+import Data.List (subsequences)
 import Data.IORef (newIORef, modifyIORef', readIORef)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
@@ -134,6 +135,7 @@ kernelChecks = do
   assert "257 overlapping voices rejected before replacement" (isLeft (validateAudioPlan oversized))
   assert "NaN rejected" (isLeft (validateAudioPlan (fixturePlan {planMasterGain=0/0})))
   deterministicPartitionCheck
+  checkpointPlacementChecks
   streamChecks
   scheduleChecks
   tempoChecks
@@ -174,7 +176,7 @@ waveChecks = do
 deterministicPartitionCheck :: IO ()
 deterministicPartitionCheck = do
   let instruments = [minBound .. maxBound]
-      source = AudioPlan 120 8000 0.1 Nothing
+      straight = AudioPlan 120 8000 0.1 Nothing
         [AudioTrack (Text.pack (show instrument)) instrument 0.2 (2*fromIntegral index/fromIntegral (length instruments-1)-1) False
           (defaultPatch {patchAttack=0.001,patchRelease=0.08,patchDelayBeats=0.03125,patchDelaySend=0.3})
           (if instrument == Sample then Just "pcm" else Nothing)
@@ -186,9 +188,14 @@ deterministicPartitionCheck = do
         [AudioNote (Text.pack (show instrument)) (Text.pack (show instrument)) (fromIntegral index*67) 6000 (220.125+fromIntegral index*37.777) 0.7 | (index,instrument) <- zip [0::Int ..] instruments]
         [AudioSample "pcm" (PCM 44100 2 1000 (Vector.generate 2000 (\index -> realToFrac (sin (fromIntegral index*0.03)*0.1 :: Double))))]
       count = 16000
-      legacy = source
-        {planTracks = filter ((/= Synth) . trackInstrument) (planTracks source),
-         planNotes = filter ((/= "Synth") . noteTrackId) (planNotes source)}
+      legacy = straight
+        {planTracks = filter ((/= Synth) . trackInstrument) (planTracks straight),
+         planNotes = filter ((/= "Synth") . noteTrackId) (planNotes straight)}
+      withBend track
+        | supportsParameter (trackInstrument track) Bend = track {trackAutomation =
+            Automation Bend [(1827,0),(3612,2.5),(3613,2.75),(3614,2.75),(7240,-2)] : trackAutomation track}
+        | otherwise = track
+      source = straight {planTracks = map withBend (planTracks straight)}
   withPlan legacy $ \plan -> withRuntime $ \runtime ->
     bracket (mallocArray (4096*2)) free $ \output -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
@@ -209,7 +216,7 @@ deterministicPartitionCheck = do
       processBlock runtime plan partitioned 4096
       after <- getAllocationCounter
       putStrLn ("all_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
-      assert "all instruments have bounded block entry allocation" (before-after <= 512)
+      assert "all instruments including tracks with bends have bounded block entry allocation" (before-after <= 512)
     withRuntime $ \runtime -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
       let walk !offset sizes
@@ -243,6 +250,19 @@ collect source start end targets = do
   (position,reverseBlocks) <- readIORef blocks
   assert "stream delivered exactly [start,end)" (position == end)
   pure [Vector.concat [v | block <- reverse reverseBlocks, (name,v) <- block, name == target] | target <- targets]
+
+-- Exhaustively compare the planner with every placement, even placements
+-- outside the hint set. The origin is available without using a slot.
+checkpointPlacementChecks :: IO ()
+checkpointPlacementChecks = do
+  let universe = [1..8]
+      gaps hints marks = foldl' max 0 [h - foldl' max 0 (filter (<= h) marks) | h <- hints]
+  forM_ [0..3] $ \slots -> do
+    let choices = filter ((<= slots) . length) (subsequences universe)
+    forM_ (subsequences universe) $ \hints -> do
+      let actual = chooseFrames slots hints
+      assert "minimax prefix replay over 8-frame domain"
+        (length actual <= slots && all ((>= gaps hints actual) . gaps hints) choices)
 
 streamChecks :: IO ()
 streamChecks = do
@@ -304,6 +324,15 @@ streamChecks = do
       empty <- peekByteOff page (sharedTrackPeaks+8) :: IO Float
       returnLevel <- peekByteOff page sharedBusPeaks :: IO Float
       assert "shared meters preserve strip order and linear units" (n==2 && b==1 && level>0 && empty==0 && returnLevel==0.5*level)
+      -- Command 4 chases the current notes. The only note has ended. Look
+      -- past its 128-frame transition at the first scheduled echo.
+      applyCommand runtime plan 4 0 2791 0 0 0
+      processBlock runtime plan buffer 512
+      chased <- Vector.generateM 512 (peekElemOff buffer . (+ (3000-2791)*2))
+      let exact = Vector.slice (3000*2) 512 master
+      assert "live seek intentionally drops the echo heard in a faithful cut"
+        (Vector.all (==0) chased && Vector.any (/=0) exact)
+      putStrLn ("live_seek_missing_echo_peak=" ++ show (Vector.foldl' max 0 (Vector.map abs exact)))
 
 scheduleChecks :: IO ()
 scheduleChecks = do

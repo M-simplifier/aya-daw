@@ -5,7 +5,9 @@ import {api, CompileQueue} from './api.js';
 import {mountMixer, removeMixerTrack} from './mixer.js';
 import {mountFilm} from './film.js';
 import {timeline, changePoint, conductorPanel, decimal, clockLabel} from './conductor.js';
-import {availableAutomation, presetPatch, timbreControls, envelopeDiagram} from './instruments.js';
+import {availableAutomation, presetPatch, timbreControls, envelopeDiagram, formantPoint, formantSketch} from './instruments.js';
+import {placeStudy,openStudy,curves,curveProposal,melodySources} from './gestures.js';
+import {addBeat,subBeat,compareBeat,limitBeat,gridBeat,beatAt,withBeats,endBeat,beatReplacer,readBeat,parseProjectFile} from './beats.js';
 import {openCollab, selectedScope} from './collab.js';
 import {drawOverview, drawClips, color, selectRange, exportForm, readExport, configureExport, exportSummary, openPerformance} from './studio.js';
 
@@ -14,7 +16,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const fmt = (n, places = 2) => Number(n.toFixed(places)).toString();
 let project = blankProject(), history = new History(project), resolved = {patterns: [], notes: []};
 let acceptedProject = project, noteFitted = true;
-let showVelocity = false;
+let showVelocity = false, pianoTouch = .6;
 let clipId = null, trackId = project.tracks[0]?.id, noteIds = new Set(), inspectorTab = 'pattern';
 let loaded = false, dirty = false, busy = false, quantize = .25, timelineZoom = 28, noteZoom = 44;
 let songFitted = true, viewFocus = null;
@@ -24,7 +26,7 @@ let queue, toastTimer, recoveryTimer, pollTimer, drag = null, autoParameter = 'g
 let instruments = INSTRUMENTS.map(([id,name]) => ({id,name})), version = '', midiSupported = false;
 let synthDefaults, synthRanges = {};
 let map = timeline(project), range = null, mixing = false, film, mixer, previewLoop = null;
-const currentRange = () => range ?? (activeClip() ? {start:activeClip().start,end:activeClip().start+activeClip().length} : null);
+const currentRange = () => range ?? (activeClip() ? withBeats({},{start:beatAt(activeClip(),'start'),end:endBeat(activeClip())}) : null);
 const spacing = () => $('#track-headers .track-header')?.offsetHeight ?? 58;
 const pressedKeys = new Map(); let inputSequence = 0;
 const activeClip = () => project.clips.find(c => c.id === clipId);
@@ -73,7 +75,7 @@ function replaceProject(next, label) {
   fitSong(); scrollSelectedTrack(); saveBrowserRecovery(); toast(label);
 }
 function saveBrowserRecovery(snapshot=project) {
-  try { localStorage.setItem('aya.recovery.v1', JSON.stringify({savedAt:Date.now(),project:snapshot})); }
+  try { localStorage.setItem('aya.recovery.v1', JSON.stringify({savedAt:Date.now(),project:snapshot},beatReplacer)); }
   catch { /* Backend recovery remains active when browser storage is full. */ }
 }
 function stableJSON(value) {
@@ -112,6 +114,8 @@ function renderTop() {
   $('#master-gain').value = project.masterGain; $('#loop-enabled').checked = project.loop.enabled;
   $('#loop-start').value = fmt(project.loop.start / project.beatsPerBar + 1);
   $('#loop-end').value = fmt(project.loop.end / project.beatsPerBar + 1);
+  $('#loop-start').title=`曲頭から ${beatAt(project.loop,'start')} 拍`;
+  $('#loop-end').title=`曲頭から ${beatAt(project.loop,'end')} 拍`;
   $('#song-bars').value = fmt(project.lengthBeats / project.beatsPerBar); $('#song-bars').max=4096/project.beatsPerBar;
   $('#tuning-summary').textContent = `${project.tuning.divisions}音`;
   $('#duplicate-clip').disabled = !activeClip(); $('#delete-clip').disabled = !activeClip();
@@ -165,9 +169,9 @@ function renderTimeline() {
     markers.push(`<span class="ruler-marker" style="left:${beat*timelineZoom}px">${bar+1}</span>`);
   }
   const flags = [
-    ...map.markers.map(p=>({...p,label:p.name,kind:'marker'})),
-    ...(project.conductor?.tempos??[]).map(p=>({beat:decimal(p.beat),label:`${fmt(decimal(p.bpm))} bpm`,kind:'tempo'})),
-    ...(project.conductor?.anchors??[]).map(p=>({beat:decimal(p.beat),label:`${fmt(decimal(p.seconds),4)}s`,kind:'anchor'})),
+    ...map.markers.map(p=>({...p,exact:project.conductor.markers[p.index].beat,label:p.name,kind:'marker'})),
+    ...(project.conductor?.tempos??[]).map(p=>({beat:decimal(p.beat),exact:p.beat,label:`${fmt(decimal(p.bpm))} bpm`,kind:'tempo'})),
+    ...(project.conductor?.anchors??[]).map(p=>({beat:decimal(p.beat),exact:p.beat,label:`${fmt(decimal(p.seconds),4)}s`,kind:'anchor'})),
     ...(project.silenceFrame==null?[]:[{beat:map.secToBeat(project.silenceFrame/48000),label:'無音',kind:'silence'}])
   ].sort((a,b)=>a.beat-b.beat);
   $('#app').classList.toggle('has-cues',flags.length>0);
@@ -175,7 +179,7 @@ function renderTimeline() {
     const start = p.beat*timelineZoom;
     const room = Math.max(3,Math.min(140,(flags[i+1]?.beat??project.lengthBeats)*timelineZoom-start));
     const title = `${p.label} · ${clockLabel(map.beatToSec(p.beat))}`;
-    markers.push(`<button data-action="jump-cue" data-beat="${p.beat}" class="cue-flag ${p.kind}" style="left:${start}px;width:${room}px" title="${esc(title)}">${esc(p.label)}</button>`);
+    markers.push(`<button data-action="jump-cue" data-beat="${esc(p.exact??p.beat)}" class="cue-flag ${p.kind}" style="left:${start}px;width:${room}px" title="${esc(title)}">${esc(p.label)}</button>`);
   }
   if (project.loop.enabled) markers.push(`<div class="loop-shade" style="left:${project.loop.start*timelineZoom}px;width:${(project.loop.end-project.loop.start)*timelineZoom}px"></div>`);
   $('#ruler').innerHTML = markers.join('');
@@ -210,7 +214,7 @@ function fitNotes() {
     ? notes.reduce(([a,b],n)=>[Math.min(a,n.pitch),Math.max(b,n.pitch)],[127,0])
     : [60,68];
   pitchLow=0;pitchHigh=127;
-  pitchPixels=clamp(Math.floor((viewport.clientHeight-28)/(high-low+3)),10,20);
+  pitchPixels=clamp(Math.floor((viewport.clientHeight-28)/(high-low+3)),4,20);
   document.documentElement.style.setProperty('--pitch-px',`${pitchPixels}px`);
   const length = resolvedPattern(pattern)?.length ?? pattern?.length ?? 16;
   noteZoom=clamp((viewport.clientWidth-66)/length,2,200);
@@ -220,12 +224,24 @@ function fitNotes() {
   viewport.scrollLeft=0;
 }
 
+function zoomPitch(event) {
+  if(!event.ctrlKey || drag || !activePattern())return;
+  event.preventDefault();
+  const viewport=$('#piano-viewport'), offset=event.clientY-viewport.getBoundingClientRect().top-24;
+  const row=(viewport.scrollTop+offset)/pitchPixels;
+  pitchPixels=clamp(pitchPixels+(event.deltaY>0?-2:2),4,32);
+  document.documentElement.style.setProperty('--pitch-px',`${pitchPixels}px`);
+  noteFitted=false;renderEditor();
+  viewport.scrollTop=row*pitchPixels-offset;
+}
+
 function renderEditor() {
   const pattern = activePattern(), notes = patternNotes(pattern), direct = isDirect(pattern);
   $('#velocity-toggle').disabled = !pattern;
   $('#velocity-toggle').setAttribute('aria-pressed',String(showVelocity));
   $('#velocity-lane').hidden = !pattern || !showVelocity;
   $('#editor-empty').hidden = !!pattern; $('#piano').hidden = !pattern;
+  $('#piano').classList.toggle('dense-rows',pitchPixels<11);
   $('#editor-title').textContent = pattern?.name ?? '音型';
   const banner = $('#pattern-edit-banner');
   const links = project.clips.filter(c=>c.patternId===pattern?.id).length;
@@ -248,7 +264,7 @@ function renderEditor() {
   $('#piano-ruler').innerHTML=ruler.join('');
   $('#note-grid').style.setProperty('--note-px',`${noteZoom}px`); $('#note-grid').style.setProperty('--quantum',quantize||1);
   $('#note-grid').innerHTML=Array.from({length:pitchHigh-pitchLow+1},(_,i)=>pitchHigh-i).filter(p=>[1,3,6,8,10].includes(p%12)).map(p=>`<div class="pitch-stripe" style="top:${(pitchHigh-p)*pitchPixels}px"></div>`).join('');
-  $('#notes').innerHTML=notes.map(note=>`<div class="note ${noteIds.has(note.id)?'selected':''} ${direct?'':'generated'}" data-note="${esc(note.id)}" title="${pitchLabel(note.pitch)} · ${fmt(note.start)}拍 / ${fmt(note.duration)}拍 · 強さ${fmt(note.velocity)}" style="left:${58+note.start*noteZoom}px;top:${24+(pitchHigh-note.pitch)*pitchPixels+1}px;width:${Math.max(6,note.duration*noteZoom)}px;opacity:${.5+note.velocity*.5}">${note.duration*noteZoom>27?esc(pitchLabel(note.pitch)):''}${direct?'<div class="note-handle"></div>':''}</div>`).join('');
+  $('#notes').innerHTML=notes.map(note=>`<div class="note ${noteIds.has(note.id)?'selected':''} ${direct?'':'generated'}" data-note="${esc(note.id)}" title="${pitchLabel(note.pitch)} · ${esc(beatAt(note,'start'))}拍 / ${esc(beatAt(note,'duration'))}拍 · 強さ${fmt(note.velocity)}" style="left:${58+note.start*noteZoom}px;top:${24+(pitchHigh-note.pitch)*pitchPixels+1}px;width:${Math.max(6,note.duration*noteZoom)}px;opacity:${.5+note.velocity*.5}">${note.duration*noteZoom>27?esc(pitchLabel(note.pitch)):''}${direct?'<div class="note-handle"></div>':''}</div>`).join('');
   renderNoteFields(); updatePlayhead();
 }
 
@@ -259,7 +275,7 @@ function renderVelocity(notes,width) {
     const i=count.get(note.start)??0;
     count.set(note.start,i+1);
     const left=58+note.start*noteZoom+i*5;
-    const title=`${pitchLabel(note.pitch)} · ${fmt(note.start)}拍 · 強さ ${fmt(note.velocity,3)}`;
+    const title=`${pitchLabel(note.pitch)} · ${beatAt(note,'start')}拍 · 強さ ${fmt(note.velocity,3)}`;
     return `<i class="${noteIds.has(note.id)?'selected':''}" data-strength="${esc(note.id)}"
       title="${esc(title)}" style="left:${left}px;height:${Math.max(4,100*note.velocity)}%"></i>`;
   }).join('');
@@ -269,12 +285,13 @@ function renderVelocity(notes,width) {
 function renderNoteFields() {
   const pattern=activePattern(), notes=patternNotes(pattern).filter(n=>noteIds.has(n.id)), first=notes[0], editable=isDirect(pattern)&&!!first;
   $('#note-selection-label').textContent=notes.length ? `${notes.length}音を選択 · ${first ? pitchLabel(first.pitch):''}` : 'ダブルクリックで追加 · ドラッグで移動 · 端で長さを変更';
-  for(const field of ['pitch','start','duration','velocity']) { const el=$(`#note-${field}`); el.disabled=!editable; if(document.activeElement!==el)el.value=first?fmt(first[field],4):''; }
+  for(const field of ['pitch','start','duration','velocity']) { const el=$(`#note-${field}`); el.disabled=!editable; if(document.activeElement!==el)el.value=first?(['duration','start'].includes(field)?beatAt(first,field):fmt(first[field],4)):''; }
   $('[data-action="delete-note"]').disabled=!editable;
 }
 
 const field = (label,control,hint='') => `<label class="field"><span>${label}</span>${control}${hint?`<small>${hint}</small>`:''}</label>`;
 const input = (scope,key,value,{min, max,step=1,type='number'}={}) => `<input type="${type}" data-scope="${scope}" data-field="${key}" value="${esc(value)}" ${min!==undefined?`min="${min}"`:''} ${max!==undefined?`max="${max}"`:''} step="${step}">`;
+const beatInput=(scope,key,item)=>`<input type="text" data-scope="${scope}" data-field="${key}" data-beat value="${esc(beatAt(item,key))}" title="拍を小数か分数で指定　例 2/3">`;
 const option = (id,label,selected) => `<option value="${esc(id)}" ${id===selected?'selected':''}>${esc(label)}</option>`;
 function rangeField(label,scope,key,value,min,max,step=0.01) {
   return `<div class="range-field"><label>${label}</label><input type="range" data-scope="${scope}" data-field="${key}" value="${value}" min="${min}" max="${max}" step="${step}" aria-label="${label}"><input type="number" data-scope="${scope}" data-field="${key}" value="${value}" min="${min}" max="${max}" step="${step}" aria-label="${label}の値"></div>`;
@@ -290,8 +307,9 @@ function renderInspector() {
   $('#film-root').hidden = !container.hidden;
   if (container.hidden) return;
   const nextTab = 'tab-'+inspectorTab;
-  const same = container.getAttribute('aria-labelledby')===nextTab;
+  const same = container.getAttribute('aria-labelledby')===nextTab && container.dataset.track===trackId;
   container.setAttribute('aria-labelledby',nextTab);
+  container.dataset.track=trackId??'';
   const pattern=activePattern(), clip=activeClip(), track=activeTrack();
   if(inspectorTab==='pattern') container.innerHTML=renderPatternInspector(pattern,clip);
   else if(inspectorTab==='sound') container.innerHTML=renderSoundInspector(track);
@@ -305,11 +323,11 @@ function renderPatternInspector(pattern,clip) {
   if(!pattern||!clip) return `<h3 class="inspector-heading">音型から、曲を育てる</h3><p class="inspector-note">トラックの空いた場所をダブルクリックして音型を置きます。<br><br>音符を直接描いても、規則から作っても。同じ音型を並べ、少しずつ変えて曲にできます。</p><button class="wide-button" data-action="add-pattern">＋ 音型を置く</button><button class="wide-button" data-action="example">制作例を開く</button>`;
   const generator=pattern.generator, links=project.clips.filter(c=>c.patternId===pattern.id).length;
   const transformLabels={transpose:'移調（半音）',rotate:'回転（拍）',reverse:'逆から演奏',stretch:'時間を伸縮（倍）',invert:'音程を反転（中心音高）',probability:'音を間引く（0–1）'};
-  return `<section><h3 class="inspector-heading">音型 <small>PATTERN</small></h3>${field('名前',input('pattern','name',pattern.name,{type:'text'}))}<div class="field-row">${field('長さ（拍）',input('pattern','length',pattern.length,{min:.25,max:1024,step:.25}))}${field('配置の長さ（拍）',input('clip','length',clip.length,{min:.25,max:project.lengthBeats-clip.start,step:.25}))}</div><div class="link-count">↔ <b>${links}か所</b>で同じ音型を使用</div>${links>1?`<button class="wide-button" data-action="detach">この配置だけ独立させる</button>`:''}</section>
+  return `<section><h3 class="inspector-heading">音型 <small>PATTERN</small></h3>${field('名前',input('pattern','name',pattern.name,{type:'text'}))}<div class="field-row">${field('長さ（拍）',beatInput('pattern','length',pattern))}${field('配置の長さ（拍）',beatInput('clip','length',clip))}</div><div class="link-count">↔ <b>${links}か所</b>で同じ音型を使用</div>${links>1?`<button class="wide-button" data-action="detach">この配置だけ独立させる</button>`:''}</section>
     <section><h3 class="inspector-heading">規則で作る <small>SEED</small></h3>${field('作り方',`<select data-scope="generator-kind">${option('','音符を直接描く',generator?.kind??'')}${option('euclid','等間隔に散らすリズム',generator?.kind)}${option('arpeggio','音階をたどる',generator?.kind)}${option('chords','和音をつなぐ',generator?.kind)}</select>`)}${generator?renderGenerator(generator,pattern):'<p class="inspector-note">下の鍵盤へダブルクリックして音符を追加できます。</p>'}
     ${generator||pattern.transforms.length?`<button class="wide-button subtle-accent" data-action="materialize">音符に確定して、手で直す</button><p class="inspector-note">現在の生成結果を音符として残します。元に戻すこともできます。</p>`:''}</section>
     <section><h3 class="inspector-heading">変化を重ねる <small>TRANSFORM</small></h3>${pattern.transforms.map((t,i)=>`<div class="transform"><select data-transform-kind="${i}">${Object.entries(transformLabels).map(([id,label])=>option(id,label,t.kind)).join('')}</select>${t.kind==='reverse'?'<span class="transform-fixed">全体</span>':`<input type="number" data-transform-amount="${i}" value="${t.amount}" step="${t.kind==='probability'?.05:.25}" aria-label="変化の量">`}<button data-action="remove-transform" data-index="${i}" aria-label="変形を削除">×</button></div>`).join('')}<button class="wide-button" data-action="add-transform">＋ 変化を追加</button>${pattern.transforms.length?'<p class="inspector-note">上から順に適用します。音高は12半音で1オクターブ。</p>':''}</section>
-    <section><h3 class="inspector-heading">この配置 <small>CLIP</small></h3><div class="field-row">${field('開始（拍）',input('clip','start',clip.start,{min:0,max:project.lengthBeats-clip.length,step:.25}))}${field('移調（半音）',input('clip','transpose',clip.transpose,{min:-96,max:96,step:.01}))}</div>${rangeField('この配置の音量','clip','gain',clip.gain,0,2)}<div class="inspector-buttons"><button data-action="duplicate-clip">同じ音型を複製</button><button data-action="duplicate-independent">独立した複製</button></div></section>`;
+    <section><h3 class="inspector-heading">この配置 <small>CLIP</small></h3><div class="field-row">${field('開始（拍）',beatInput('clip','start',clip))}${field('移調（半音）',input('clip','transpose',clip.transpose,{min:-96,max:96,step:.01}))}</div>${rangeField('この配置の音量','clip','gain',clip.gain,0,2)}<div class="inspector-buttons"><button data-action="duplicate-clip">同じ音型を複製</button><button data-action="duplicate-independent">独立した複製</button></div></section>`;
 }
 
 function renderGenerator(g,pattern) {
@@ -321,13 +339,13 @@ function renderGenerator(g,pattern) {
 function renderSoundInspector(track) {
   if(!track) return '<p class="inspector-note">トラックを追加して音色を選びます。</p><button class="wide-button" data-action="add-track">＋ トラック</button>';
   const patch=track.patch,asset=project.assets.find(a=>a.id===track.assetId);
-  const wobble=track.instrument==='wobble', synth=track.instrument==='synth';
+  const wobble=track.instrument==='wobble', synth=track.instrument==='synth', fracture=track.instrument==='fracture';
   const motionControl=wobble||synth
     ? rangeField('うねりの速さ（回／拍）','patch','wobbleRate',patch.wobbleRate??DEFAULT_WOBBLE_RATE,.5,4,.01)
     : '';
-  const toneControl=synth ? '' : rangeField(wobble?'金属的な歯切れ':'明るさ','patch','tone',patch.tone,0,1);
-  return `<section><h3 class="inspector-heading">トラック  <small>TRACK</small></h3><div class="track-detail-heading"><input type="color" data-scope="track" data-field="color" value="${esc(track.color)}" aria-label="トラックの色"><input type="text" data-scope="track" data-field="name" value="${esc(track.name)}" aria-label="トラック名"></div>${field('楽器',`<select data-scope="track" data-field="instrument">${instruments.map(i=>option(i.id,i.name,track.instrument)).join('')}</select>`)}${track.instrument==='sample'?`<button class="wide-button" data-action="import-wav">WAV素材を読み込む</button>${asset?`<p class="asset-info">${esc(asset.name)}<br>${asset.sampleRate??48000} Hz · ${asset.channels??'?'}ch${asset.frames?` · ${fmt(asset.frames/(asset.sampleRate??48000))}秒`:''}</p>`:'<p class="inspector-note emphasis">WAV素材を読み込むと演奏できます。</p>'}`:''}${timbreControls(track,synthDefaults,rangeField)}${rangeField('音量','track','gain',track.gain,0,2)}${rangeField('定位　左 ← → 右','track','pan',track.pan,-1,1)}<div class="track-actions"><div><button data-action="track-up">↑ 上へ</button><button data-action="track-down">↓ 下へ</button></div><button class="text-danger" data-action="delete-track">削除</button></div></section>
-    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${envelopeDiagram(patch)}${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField('余韻（秒）','patch','release',patch.release,.005,20,.005)}${toneControl}${motionControl}</section>${synth?renderSynthInspector(track):''}
+  const toneControl=synth ? '' : rangeField(fracture?'子音の鋭さ':wobble?'金属的な歯切れ':'明るさ','patch','tone',patch.tone,0,1);
+  return `<section><h3 class="inspector-heading">トラック  <small>TRACK</small></h3><div class="track-detail-heading"><input type="color" data-scope="track" data-field="color" value="${esc(track.color)}" aria-label="トラックの色"><input type="text" data-scope="track" data-field="name" value="${esc(track.name)}" aria-label="トラック名"></div>${field('楽器',`<select data-scope="track" data-field="instrument">${instruments.map(i=>option(i.id,i.name,track.instrument)).join('')}</select>`)}${track.instrument==='sample'?`<button class="wide-button" data-action="import-wav">WAV素材を読み込む</button>${asset?`<p class="asset-info">${esc(asset.name)}<br>${asset.sampleRate??48000} Hz · ${asset.channels??'?'}ch${asset.frames?` · ${fmt(asset.frames/(asset.sampleRate??48000))}秒`:''}</p>`:'<p class="inspector-note emphasis">WAV素材を読み込むと演奏できます。</p>'}`:''}${timbreControls(track,synthDefaults,rangeField,pianoTouch)}${rangeField('音量','track','gain',track.gain,0,2)}${rangeField('定位　左 ← → 右','track','pan',track.pan,-1,1)}<div class="track-actions"><div><button data-action="track-up">↑ 上へ</button><button data-action="track-down">↓ 下へ</button></div><button class="text-danger" data-action="delete-track">削除</button></div></section>
+    <section><h3 class="inspector-heading">音の輪郭 <small>ENVELOPE</small></h3>${envelopeDiagram(patch)}${rangeField('立ち上がり（秒）','patch','attack',patch.attack,.001,10,.001)}${rangeField(track.instrument==='piano'?'ペダルを踏んだときの余韻（秒）':'余韻（秒）','patch','release',patch.release,.005,20,.005)}${toneControl}${motionControl}</section>${synth||fracture?renderSynthInspector(track):''}
     <section><h3 class="inspector-heading">フィルター <small>FILTER</small></h3>${rangeField('開き（Hz）','patch','cutoff',patch.cutoff,20,20000,10)}${rangeField(wobble?'母音の共鳴':'共鳴','patch','resonance',patch.resonance,0,1)}</section>
     <section><h3 class="inspector-heading">繰り返す余韻 <small>DELAY</small></h3>${rangeField('送る量','patch','delaySend',patch.delaySend,0,1)}${field('間隔（拍）',`<select data-scope="patch" data-field="delayBeats">${[[.03125,'1/32拍'],[.0625,'1/16拍'],[.125,'1/8拍'],[.25,'1/4拍'],[.3333333333,'1/3拍'],[.5,'1/2拍'],[.625,'5/8拍'],[.75,'3/4拍'],[1,'1拍'],[1.5,'1.5拍'],[2,'2拍'],[4,'4拍'],[8,'8拍']].filter(([v])=>v*60/project.tempo<=4).map(([v,label])=>option(v,label,patch.delayBeats)).join('')}</select>`)}${rangeField('繰り返しの量','patch','delayFeedback',patch.delayFeedback,0,.92)}</section>`;
 }
@@ -368,7 +386,7 @@ const automationControls = {
   gain:['音量',0,2], pan:['定位',-1,1], cutoff:['フィルターの開き',20,20000],
   wobbleRate:['うねりの速さ（回／拍）',.5,4], pmIndex:['位相変調の量（rad）'],
   fold:['波形を折り返す量'], drive:['飽和の強さ'], vowel:['母音の位置',0,1],
-  expression:['演奏の強弱',0,1],
+  expression:['演奏の強弱',0,1], pedal:['ペダルの深さ',0,1], bend:['ピッチベンド（半音）',-12,12],
 };
 function automationRange(parameter) {
   return synthRanges[parameter]??automationControls[parameter].slice(1);
@@ -379,18 +397,84 @@ function automationDefault(track, parameter) {
     case 'cutoff': return track.patch.cutoff;
     case 'wobbleRate': return track.patch.wobbleRate??DEFAULT_WOBBLE_RATE;
     case 'expression': return .6;
+    case 'pedal': case 'bend': return 0;
     default: return synthSettings(track)[parameter];
   }
 }
 function autoY(value) { const [min,max]=automationRange(autoParameter); const normalized=autoParameter==='cutoff'?Math.log(value/min)/Math.log(max/min):(value-min)/(max-min); return 124-clamp(normalized,0,1)*106; }
 function autoValue(y) { const [min,max]=automationRange(autoParameter),value=clamp((124-y)/106,0,1); return autoParameter==='cutoff'?Math.round(min*(max/min)**value):Math.round((min+value*(max-min))*100)/100; }
 function activeAutoPoints() { return activeTrack()?.automation.find(a=>a.parameter===autoParameter)?.points??[]; }
+let zoomAutomation = true;
+
+function automationWindow() {
+  const selected=currentRange();
+  return zoomAutomation&&selected?selected:withBeats({},{start:0,end:beatAt(project,'lengthBeats')});
+}
+
+function pointFromGraph(x,y) {
+  const view=automationWindow(),start=beatAt(view,'start'),end=beatAt(view,'end');
+  const offset=gridBeat((x-16)/213*(view.end-view.start),quantize||.01);
+  const beat=limitBeat(addBeat(start,offset),start,end);
+  return withBeats({value:autoValue(y)},{beat});
+}
+
+async function applyCurve(index) {
+  const target=currentRange(),original=project;
+  if (!target || !curves[autoParameter]?.[index])return;
+  const scope={trackId,parameter:autoParameter,start:beatAt(target,'start'),end:beatAt(target,'end')};
+  await queue.flush();
+  const context=await api('edit/context',{project:original,scope});
+  const proposal=curveProposal(context,index);
+  const response=await api('edit/apply',{project:original,proposal});
+  if (original!==project) throw new Error('曲が変わりました。現在の選択範囲を確かめてもう一度お試しください');
+  resolved=response.resolved;
+  autoSelected=-1;
+  commit(response.project,`${curves[scope.parameter][index][0]}を描く`);
+  toast('選択範囲の動きを変えました。Ctrl+Z で元に戻せます');
+}
+
 function renderAutomationInspector(track) {
   if(!track)return '<p class="inspector-note">トラックを選択してください。</p>';
   const parameters=availableAutomation(track);
   if(!parameters.includes(autoParameter)){autoParameter='gain';autoSelected=-1;}
   const points=activeAutoPoints(),[min,max]=automationRange(autoParameter);
-  return `<section><h3 class="inspector-heading">${esc(track.name)}の動き <small>AUTOMATION</small></h3><p class="inspector-note">曲の進行に合わせて、音量や音色を変えます。線上をダブルクリックして点を追加し、ドラッグで動かせます。</p>${field('変えるもの',`<select id="auto-parameter">${parameters.map(parameter=>option(parameter,automationControls[parameter][0],autoParameter)).join('')}</select>`)}<svg id="auto-chart" class="auto-chart" viewBox="0 0 240 145" role="img" aria-label="オートメーション編集、横軸は曲の時間、縦軸は値"><line x1="16" y1="18" x2="229" y2="18" stroke="#3e4f34"/><line x1="16" y1="71" x2="229" y2="71" stroke="#33462a"/><line x1="16" y1="124" x2="229" y2="124" stroke="#3e4f34"/><text x="17" y="11">${max}</text><text x="17" y="140">1</text><text x="211" y="140">${fmt(project.lengthBeats/project.beatsPerBar)}小節</text>${points.length?`<polyline points="${points.map(p=>`${16+p.beat/project.lengthBeats*213},${autoY(p.value)}`).join(' ')}" fill="none" stroke="#a8b883" stroke-width="1.5"/>`:''}${points.map((p,i)=>`<circle data-auto-point="${i}" class="${i===autoSelected?'selected':''}" cx="${16+p.beat/project.lengthBeats*213}" cy="${autoY(p.value)}" r="4"/>`).join('')}</svg><div class="field-row"><span class="inspector-note">開始からの拍</span><span class="inspector-note">値</span></div><div class="auto-points">${points.map((p,i)=>`<div class="auto-point ${i===autoSelected?'selected':''}"><input data-auto-beat="${i}" type="number" min="0" max="${project.lengthBeats}" step=".25" value="${fmt(p.beat)}" aria-label="点${i+1}の拍"><input data-auto-value="${i}" type="number" min="${min}" max="${max}" step="${autoParameter==='cutoff'?10:.01}" value="${fmt(p.value)}" aria-label="点${i+1}の値"><button data-action="remove-auto-point" data-index="${i}" aria-label="点を削除">×</button></div>`).join('')}</div><button class="wide-button" data-action="add-auto-point">＋ 点を追加</button>${points.length?'<button class="wide-button text-danger" data-action="clear-automation">この動きを消す</button>':''}</section>`;
+  const target=currentRange(),view=automationWindow(),span=view.end-view.start;
+  const x=value=>16+(value-view.start)/span*213;
+  const shown=points.map((p,i)=>({...p,i})).filter(p=>p.beat>=view.start && p.beat<=view.end);
+  const shapes=curves[autoParameter];
+  const beatLabel=(owner,key)=>esc(beatAt(owner,key));
+  const selected=target&&zoomAutomation;
+  const stroke=points.map(p=>`${x(p.beat)},${autoY(p.value)}`).join(' ');
+  const first=points[0]?.value??automationDefault(track,autoParameter),last=points.at(-1)?.value??first;
+  const action=shapes?target
+    ? `<div class="auto-brush">${shapes.map(([label],i)=>`<button data-action="paint-curve" data-index="${i}">${label}</button>`).join('')}</div>
+      <p class="inspector-note">${beatLabel(target,'start')} ～ ${beatLabel(target,'end')}拍の内側を描き替えます。両端の値は残ります。</p>`
+    : '<p class="inspector-note">配置を選ぶか、編曲画面の目盛りをドラッグすると、区間に合わせて動きを描けます。</p>' : '';
+  return `<section><h3 class="inspector-heading">${esc(track.name)}の動き <small>AUTOMATION</small></h3>
+    ${field('変えるもの',`<select id="auto-parameter">${parameters.map(parameter=>option(parameter,automationControls[parameter][0],autoParameter)).join('')}</select>`)}
+    <div class="auto-view"><span>${beatLabel(view,'start')} ～ ${beatLabel(view,'end')} 拍</span>
+      ${target?`<button data-action="automation-view">${selected?'全曲を表示':'選択範囲を拡大'}</button>`:''}</div>
+    <svg id="auto-chart" class="auto-chart" viewBox="0 0 240 145" preserveAspectRatio="none" role="img" aria-label="オートメーション編集。横軸は曲頭からの拍、縦軸は値">
+      <defs><clipPath id="auto-mask"><rect x="16" y="16" width="213" height="110"/></clipPath></defs>
+      <line x1="16" y1="18" x2="229" y2="18"/><line x1="16" y1="71" x2="229" y2="71" class="reference"/>
+      <line x1="16" y1="124" x2="229" y2="124"/>
+      <text x="16" y="12">${max}</text><text x="16" y="139">${min}</text>
+      <text x="229" y="139" text-anchor="end">${fmt(span,4)}拍</text>
+      <polyline clip-path="url(#auto-mask)" points="${x(0)},${autoY(first)} ${stroke} ${x(project.lengthBeats)},${autoY(last)}" fill="none" stroke-width="1.5" opacity="${points.length?1:.45}"/>
+      ${shown.map(p=>`<circle data-auto-point="${p.i}" class="${p.i===autoSelected?'selected':'accent-dot'}" cx="${x(p.beat)}" cy="${autoY(p.value)}" r="3.3"/>`).join('')}
+    </svg>
+    ${action}
+    <p class="inspector-note">グラフをダブルクリックして点を追加。ドラッグで動かせます。拍は分数でも入力できます。</p>
+    ${shown.length?`<div class="auto-labels"><span class="inspector-note">曲頭からの拍</span><span class="inspector-note">値</span></div>`:''}
+    <div class="auto-points">${shown.map(({i})=>{
+      const p=points[i];
+      return `<div class="auto-point ${i===autoSelected?'selected':''}">
+        <input data-auto-beat="${i}" type="text" title="拍は分数でも指定できます" value="${beatLabel(p,'beat')}" aria-label="点${i+1}の拍">
+        <input data-auto-value="${i}" type="number" min="${min}" max="${max}" step="${autoParameter==='cutoff'?10:.01}" value="${p.value}" aria-label="点${i+1}の値">
+        <button data-action="remove-auto-point" data-index="${i}" aria-label="点を削除">×</button></div>`;
+    }).join('')}</div>
+    <button class="wide-button" data-action="add-auto-point">＋ 点を追加</button>
+    ${points.length?'<button class="wide-button text-danger" data-action="clear-automation">全曲からこの動きを消す</button>':''}</section>`;
 }
 
 function selectClip(id) {
@@ -421,9 +505,9 @@ function focusArea(area) {
 function addPatternAt(id=trackId,start=currentBeat()) {
   range = null;
   if(!id) { const track=makeTrack(project.tracks.length); id=track.id; project={...project,tracks:[...project.tracks,track]}; }
-  const length=Math.min(16,project.lengthBeats), pattern=makePattern(length);
+  const length=project.lengthBeats<16?beatAt(project,'lengthBeats'):16, pattern=makePattern(length);
   pattern.name=`音型 ${project.patterns.length+1}`;
-  const clip=makeClip(id,pattern,clamp(snap(start,project.beatsPerBar),0,project.lengthBeats-length));
+  const clip=makeClip(id,pattern,limitBeat(snap(start,project.beatsPerBar),0,subBeat(beatAt(project,'lengthBeats'),length)));
   clipId=clip.id; trackId=id; noteIds.clear(); inspectorTab='pattern';
   commit({...project,patterns:[...project.patterns,pattern],clips:[...project.clips,clip]},'音型を追加'); fitNotes();
 }
@@ -517,14 +601,18 @@ async function pollStatus() {
 }
 
 function showHelp(first=false) {
-  modal(`<p class="dialog-eyebrow">AYA / 音を編む</p><h2>${first?'ひとつの音型から、曲に。':'作る、変える、並べる。'}</h2><p>最初に「再生」で曲を聴いてみてください。上の色のついた配置を選ぶと、下の鍵盤でその音型を編集できます。</p><div class="first-use-steps"><div><strong>音型を作る</strong><p>トラックの空いた場所をダブルクリック。音符を描くか、「規則で作る」で種を作ります。</p></div><div><strong>変化を育てる</strong><p>移調や回転を重ねます。気になる音は「音符に確定」で直接編集できます。</p></div><div><strong>曲へ並べる</strong><p>音型を複製して配置。音色と動きを整え、保存して音源を書き出します。</p></div></div><p>上の目盛りをドラッグすると、選んだトラックの一部分をループしたり、With AI で別の演奏と聴き比べたりできます。別のトラックは Shift を押しながらその上をドラッグします。Alt も押せばグリッドの間を選べます。</p><h3>よく使う操作</h3><div class="shortcut-list"><kbd>Space / Enter</kbd><span>再生・一時停止 / 停止</span><kbd>Ctrl S / Ctrl O</kbd><span>保存 / プロジェクトを開く</span><kbd>Ctrl Z / Ctrl Shift Z</kbd><span>元に戻す / やり直す</span><kbd>Ctrl D / Delete</kbd><span>選択中の音符・クリップを複製 / 削除</span><kbd>Shift + クリック</kbd><span>音符を追加選択（空白をドラッグして範囲選択）</span><kbd>← ↑ → ↓</kbd><span>選択音符を移動（Shiftでオクターブ）</span><kbd>PC鍵盤 → A W S E D…</kbd><span>選択トラックを演奏。Z / Xで音域変更</span></div><p class="focus-note">音声はネイティブエンジンから出ます。下部に「音声接続」が出ていることを確認してください。音高は60=C4、12半音=1オクターブ。小数で微分音を指定できます。</p><div class="dialog-actions"><button data-action="example">硝子の潮を開く</button><button data-action="aurora" class="subtle-accent">AURORA を開く</button><button class="accent" data-action="close-modal">制作を始める</button></div>`);
+  modal(`<p class="dialog-eyebrow">AYA / 音を編む</p><h2>${first?'ひとつの音型から、曲に。':'作る、変える、並べる。'}</h2><p>最初に「再生」で曲を聴いてみてください。上の色のついた配置を選ぶと、下の鍵盤でその音型を編集できます。</p><div class="first-use-steps"><div><strong>音型を作る</strong><p>トラックの空いた場所をダブルクリック。音符を描くか、「規則で作る」で種を作ります。</p></div><div><strong>変化を育てる</strong><p>移調や回転を重ねます。気になる音は「音符に確定」で直接編集できます。</p></div><div><strong>曲へ並べる</strong><p>音型を複製して配置。音色と動きを整え、保存して音源を書き出します。</p></div></div><p>「＋ 追加」でピアノを選ぶと、左右の手で違う速さを弾く譜例が作れます。「旋律を借りる」では、自分の曲から音を選べます。</p><p>上の目盛りをドラッグすると、選んだトラックの一部分をループしたり、With AI で別の演奏と聴き比べたりできます。別のトラックは Shift を押しながらその上をドラッグします。Alt も押せばグリッドの間を選べます。</p><h3>よく使う操作</h3><div class="shortcut-list"><kbd>Space / Enter</kbd><span>再生・一時停止 / 停止</span><kbd>Ctrl S / Ctrl O</kbd><span>保存 / プロジェクトを開く</span><kbd>Ctrl Z / Ctrl Shift Z</kbd><span>元に戻す / やり直す</span><kbd>Ctrl D / Delete</kbd><span>選択中の音符・クリップを複製 / 削除</span><kbd>Shift + クリック</kbd><span>音符を追加選択（空白をドラッグして範囲選択）</span><kbd>← ↑ → ↓</kbd><span>選択音符を移動（Shiftでオクターブ）</span><kbd>Ctrl + ホイール</kbd><span>鍵盤の音高方向を拡大・縮小</span><kbd>PC鍵盤 → A W S E D…</kbd><span>選択トラックを演奏。Z / Xで音域変更</span></div><p class="focus-note">音声はネイティブエンジンから出ます。下部に「音声接続」が出ていることを確認してください。音高は60=C4、12半音=1オクターブ。小数で微分音を指定できます。</p><div class="dialog-actions"><button data-action="example">硝子の潮を開く</button><button data-action="aurora" class="subtle-accent">AURORA を開く</button><button class="accent" data-action="close-modal">制作を始める</button></div>`);
 }
 function showTuning() {
   const tuning=project.tuning;
   modal(`<p class="dialog-eyebrow">TUNING & SCALE</p><h2>曲の音律と音階</h2><p>音階をたどる音型と和音に使います。直接描いた音符の音高はそのまま保たれます。中心音高は各音型のパネルで変えられます。</p><div class="field-row">${field('1オクターブの分割数',`<input id="tuning-divisions" type="number" min="1" max="120" value="${tuning.divisions}">`)}${field('A4の基準周波数（Hz）',`<input id="tuning-reference" type="number" min="300" max="600" step=".01" value="${tuning.referenceHz}">`)}</div>${field('音階の段（0から分割数−1まで）',`<input id="tuning-scale" type="text" value="${tuning.scale.join(', ')}">`,'例: 12分割で 0, 2, 3, 5, 7, 8, 10。19分割なら0〜18から選びます。')}${field('新しい音型の中心音高（60 = C4）',`<input id="tuning-root" type="number" min="0" max="120" step=".01" value="${tuning.root}">`)}<div class="inspector-buttons"><button data-action="scale-preset" data-preset="minor">12音・短音階</button><button data-action="scale-preset" data-preset="major">12音・長音階</button><button data-action="scale-preset" data-preset="19">19音・全音階</button><button data-action="scale-preset" data-preset="31">31音・全音階</button></div><div class="dialog-actions"><button data-action="close-modal">閉じる</button><button class="accent" data-action="apply-tuning">音律を適用</button></div>`);
 }
 function showAddTrack() {
-  modal(`<p class="dialog-eyebrow">NEW TRACK</p><h2>トラックを追加</h2>${field('楽器',`<select id="new-track-instrument">${instruments.map(i=>option(i.id,i.name,'pluck')).join('')}</select>`)}${field('名前（空欄なら楽器名）','<input id="new-track-name" type="text" placeholder="トラック名">')}<div class="dialog-actions"><button data-action="close-modal">閉じる</button><button class="accent" data-action="create-track">追加する</button></div>`);
+  const newVoices=['piano','fracture'].every(id=>instruments.some(i=>i.id===id)) ? `<div class="new-voices">
+    <button data-action="choose-voice" data-voice="piano"><b>ピアノ</b><span>打鍵とペダルで余韻を作る</span></button>
+    <button data-action="choose-voice" data-voice="fracture"><b>Fracture</b><span>母音が変わる低音を作る</span></button>
+  </div>` : '';
+  modal(`<p class="dialog-eyebrow">NEW TRACK</p><h2>トラックを追加</h2>${newVoices}${field('楽器',`<select id="new-track-instrument">${instruments.map(i=>option(i.id,i.name,'pluck')).join('')}</select>`)}${field('名前（空欄なら楽器名）','<input id="new-track-name" type="text" placeholder="トラック名">')}<div class="dialog-actions"><button data-action="close-modal">閉じる</button><button class="accent" data-action="create-track">追加する</button></div>`);
 }
 
 function downloadBlob(data,name,type='application/json') {
@@ -534,13 +622,13 @@ function downloadBlob(data,name,type='application/json') {
 async function saveProject() {
   await queue.flush();
   const name=(project.name||'Aya').replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
-  downloadBlob(JSON.stringify({format:'Aya',version:1,project:acceptedProject},null,2),`${name}.aya`);
+  downloadBlob(JSON.stringify({format:'Aya',version:1,project:acceptedProject},beatReplacer,2),`${name}.aya`);
   saveBrowserRecovery(acceptedProject);
   dirty=false; renderSaveState(); toast('プロジェクトを保存しました（素材も含みます）');
 }
 async function openProjectFile(file) {
   if(/\.midi?$/i.test(file.name)) {await importMidi(file);return;}
-  const document=JSON.parse(await file.text()),next=document.project??document;
+  const document=parseProjectFile(await file.text()),next=document.project??document;
   if(next.schemaVersion!==1||!Array.isArray(next.tracks)||!Array.isArray(next.patterns))throw new Error('Ayaのプロジェクトファイルを選んでください');
   await stopForReplace();
   const accepted=await api('compile',next); replaceProject(accepted.project,'プロジェクトを開きました');
@@ -605,14 +693,15 @@ function sendInput(event) {
 }
 async function audition(pitch,duration=.3) {
   if(!activeTrack())return;
-  await api('audition',{trackId,pitch,velocity:.72,duration});
+  await api('audition',{trackId,pitch,velocity:activeTrack().instrument==='piano'?pianoTouch:.72,duration});
 }
 function pressKey(code,pitch) {
   if(pressedKeys.has(code)||!activeTrack())return;
   const eventId=uid('key'),timestampMs=performance.now(),pattern=activePattern(),clip=activeClip();
   const entry={eventId,pitch,timestampMs,beat:currentBeat(),patternId:recording&&isDirect(pattern)?pattern.id:null,clipStart:clip?.start??0,patternLength:pattern?.length??16,trackId};
+  entry.velocity=activeTrack().instrument==='piano'?pianoTouch:.75;
   pressedKeys.set(code,entry);
-  sendInput({kind:'on',eventId,trackId,pitch,velocity:.75,timestampMs,sequence:++inputSequence});
+  sendInput({kind:'on',eventId,trackId,pitch,velocity:entry.velocity,timestampMs,sequence:++inputSequence});
 }
 function releaseKey(code) {
   const entry=pressedKeys.get(code);if(!entry)return;
@@ -621,10 +710,12 @@ function releaseKey(code) {
   if(entry.patternId) {
     const pattern=project.patterns.find(p=>p.id===entry.patternId);if(!isDirect(pattern))return;
     const local=((entry.beat-entry.clipStart)%pattern.length+pattern.length)%pattern.length;
-    const start=clamp(snap(local,quantize),0,pattern.length-.03125);
+    const start=limitBeat(gridBeat(local,quantize),0,subBeat(beatAt(pattern,'length'),.03125));
     const elapsed = map.secToBeat(map.beatToSec(entry.beat)+(timestampMs-entry.timestampMs)/1000)-entry.beat;
-    const duration=clamp(snap(elapsed,quantize),Math.min(Math.max(quantize,.03125),pattern.length-start),pattern.length-start);
-    const note={id:uid('note'),start,duration,pitch:entry.pitch,velocity:.75};
+    const remaining=subBeat(beatAt(pattern,'length'),start);
+    const minimum=limitBeat(gridBeat(Math.max(quantize,.03125),quantize),0,remaining);
+    const duration=limitBeat(gridBeat(elapsed,quantize),minimum,remaining);
+    const note=withBeats({id:uid('note'),pitch:entry.pitch,velocity:entry.velocity},{start,duration});
     noteIds=new Set([note.id]);commit(editPattern(project,pattern.id,{notes:[...pattern.notes,note]}),'演奏を録音');
   }
 }
@@ -716,9 +807,9 @@ async function onAction(action,button) {
       });break;
     }
     case 'range-loop': if(currentRange())commit({...project,loop:{...currentRange(),enabled:true}},'選択範囲をループ');break;
-    case 'clear-range': range=null;renderTop();renderRange();break;
+    case 'clear-range': range=null;renderTop();renderRange();if(inspectorTab==='automation')renderInspector();break;
     case 'drop-marker': addMarker();break;
-    case 'jump-cue': await transport('seek',clamp(Number(button.dataset.beat),0,project.lengthBeats));break;
+    case 'jump-cue': await transport('seek',limitBeat(readBeat(button.dataset.beat),0,beatAt(project,'lengthBeats')));break;
     case 'remove-cue': {
       const {group,index}=button.closest('form').dataset;
       commit(changePoint(project,group,Number(index),null),'時間の設定を削除');break;
@@ -737,8 +828,31 @@ async function onAction(action,button) {
       const track=activeTrack(), synth={...track.patch.synth,vowel:Number(button.dataset.index)/4};
       commit(editTrack(project,trackId,{patch:{...track.patch,synth}}),'母音を選択');break;
     }
+    case 'touch': pianoTouch=Number(button.dataset.value);renderInspector();break;
     case 'test-voice': await queue.flush();await audition(Number(button.dataset.pitch),.72);break;
-    case 'expression': inspectorTab='automation';autoParameter='expression';autoSelected=-1;renderInspector();break;
+    case 'gesture-lane': case 'expression': inspectorTab='automation';autoParameter=button.dataset.lane??'expression';autoSelected=-1;renderInspector();break;
+    case 'study': {
+      if(recording)throw new Error('録音を終えてから譜例を作ってください');
+      const original=project,source=activeTrack();
+      await queue.flush();
+      if(project!==original||source!==activeTrack())return;
+      modal('');
+      openStudy($('#modal-content'),project,source,currentBeat(),status.engine.available,melodySources(project,resolved),(study,start,loop,play)=>guarded(async()=>{
+        if(project!==original)throw new Error('曲が変わりました。閉じてからもう一度お試しください');
+        const result=placeStudy(project,source,study,start,loop);
+        closeModal();showVelocity=true;range=null;noteIds.clear();
+        trackId=result.track.id;clipId=result.clip.id;
+        commit(result.project,'8拍の譜例を追加');
+        fitNotes();scrollSelectedTrack();
+        $('#timeline-scroll').scrollLeft=Math.max(0,start*timelineZoom-24);
+        await queue.flush();
+        if(project!==result.project)return;
+        if(status.engine.available && (play || !status.playing))await transport('seek',start);
+        if(play && !status.playing)await transport('play');
+        toast('8拍の譜例を置きました。Ctrl+Z で元に戻せます');
+      }));
+      break;
+    }
     case 'clear-edits': commit(editClip(project,clipId,{edits:[]}),'この配置の変更を解除');break;
     case 'velocity-lane': showVelocity=!showVelocity;renderEditor();if(noteFitted)fitNotes();break;
     case 'dismiss-notice': $('#notice').hidden=true; break;
@@ -771,8 +885,14 @@ async function onAction(action,button) {
     case 'focus-arrangement': focusArea('arrangement');break;
     case 'focus-editor': focusArea('editor');break;
     case 'add-track': showAddTrack();break;
+    case 'choose-voice': {
+      const select=$('#new-track-instrument');
+      select.value=button.dataset.voice;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+      break;
+    }
     case 'create-track': { range=null; const requested=$('#new-track-instrument').value,track=makeTrack(project.tracks.length,requested);if(requested==='sample')track.instrument='pluck';
-      if(['choir','bowed','glass'].includes(requested)) track.patch=presetPatch(track,0);
+      if(['choir','bowed','glass','piano','fracture'].includes(requested)) track.patch=presetPatch(track,0);
       track.name=$('#new-track-name').value.trim()||track.name;trackId=track.id;clipId=null;inspectorTab='sound';commit({...project,tracks:[...project.tracks,track]},'トラックを追加');scrollSelectedTrack();closeModal();if(requested==='sample')$('#wav-file').click();break; }
     case 'select-track': selectTrack(button.dataset.id);inspectorTab='sound';renderInspector();break;
     case 'mute-track': case 'solo-track': {const track=project.tracks.find(t=>t.id===button.dataset.id),field=action==='mute-track'?'mute':'solo';if(track)commit(editTrack(project,track.id,{[field]:!track[field]}),field==='mute'?'ミュートを変更':'ソロを変更');break;}
@@ -794,7 +914,16 @@ async function onAction(action,button) {
     case 'scale-preset': {const preset=button.dataset.preset,div=preset==='19'?19:preset==='31'?31:12;$('#tuning-divisions').value=div;$('#tuning-scale').value=preset==='major'?'0, 2, 4, 5, 7, 9, 11':preset==='minor'?'0, 2, 3, 5, 7, 8, 10':Array.from({length:div},(_,i)=>i).join(', ');break;}
     case 'apply-tuning': {const divisions=number($('#tuning-divisions').value),scale=$('#tuning-scale').value.split(/[,\s]+/).filter(Boolean).map(Number);if(!Number.isInteger(divisions)||divisions<1||divisions>120||!scale.length||scale.some((s,i)=>!Number.isInteger(s)||s<0||s>=divisions||(i&&s<=scale[i-1])))throw new Error('音階は0から分割数−1までの整数を、小さい順に入力してください');commit({...project,tuning:{divisions,referenceHz:clamp(number($('#tuning-reference').value,440),300,600),root:clamp(number($('#tuning-root').value,60),0,120),scale}},'音律を変更');closeModal();break;}
     case 'import-wav': $('#wav-file').click();break;
-    case 'add-auto-point': {const points=activeAutoPoints(),beat=points.length?Math.min(project.lengthBeats,points.at(-1).beat+project.beatsPerBar):0,value=automationDefault(activeTrack(),autoParameter);commit(putAutomation(project,trackId,autoParameter,[...points,{beat,value}]),'動きの点を追加');break;}
+    case 'automation-view': zoomAutomation=!zoomAutomation;renderInspector();break;
+    case 'paint-curve': await applyCurve(Number(button.dataset.index));break;
+    case 'add-auto-point': {
+      const points=activeAutoPoints(),value=automationDefault(activeTrack(),autoParameter);
+      const view=automationWindow(),visible=points.filter(p=>p.beat>=view.start&&p.beat<=view.end);
+      const start=beatAt(view,'start'),end=beatAt(view,'end');
+      const beat=visible.length?limitBeat(addBeat(beatAt(visible.at(-1),'beat'),project.beatsPerBar),start,end):start;
+      if(visible.length&&compareBeat(beatAt(visible.at(-1),'beat'),beat)===0) {toast('末尾に点があります。グラフをダブルクリックして追加できます');break;}
+      commit(putAutomation(project,trackId,autoParameter,[...points,withBeats({value},{beat})]),'動きの点を追加');break;
+    }
     case 'remove-auto-point': commit(putAutomation(project,trackId,autoParameter,activeAutoPoints().filter((_,i)=>i!==Number(button.dataset.index))),'動きの点を削除');break;
     case 'clear-automation': commit(editTrack(project,trackId,{automation:activeTrack().automation.filter(a=>a.parameter!==autoParameter)}),'動きを削除');break;
   }
@@ -802,29 +931,49 @@ async function onAction(action,button) {
 
 async function onChange(target) {
   if(!loaded)return;
+  if(target.id==='new-track-instrument') {
+    for(const button of $('.new-voices button'))button.setAttribute('aria-pressed',String(button.dataset.voice===target.value));
+    return;
+  }
   if(target.id==='project-name') {commit({...project,name:target.value.trim()||'名前のない曲'},'曲名を変更');return;}
   if(target.id==='tempo') {commit({...project,tempo:clamp(number(target.value,108),30,300)},'テンポを変更');return;}
   if(target.id==='master-gain') {commit({...project,masterGain:clamp(number(target.value,.8),0,2)},'マスター音量を変更');return;}
   if(['loop-enabled','loop-start','loop-end'].includes(target.id)) {
-    const start=clamp((number($('#loop-start').value,1)-1)*project.beatsPerBar,0,project.lengthBeats-.25);
-    const end=clamp((number($('#loop-end').value,5)-1)*project.beatsPerBar,start+.25,project.lengthBeats);
-    commit({...project,loop:{enabled:$('#loop-enabled').checked,start,end}},'ループを変更');return;
+    const length=beatAt(project,'lengthBeats');
+    const start=target.id==='loop-start'
+      ? limitBeat((number(target.value,1)-1)*project.beatsPerBar,0,subBeat(length,.25))
+      : beatAt(project.loop,'start');
+    const requested=target.id==='loop-end'?(number(target.value,5)-1)*project.beatsPerBar:beatAt(project.loop,'end');
+    const end=target.id==='loop-enabled'?requested:limitBeat(requested,addBeat(start,.25),length);
+    commit({...project,loop:withBeats({enabled:$('#loop-enabled').checked},{start,end})},'ループを変更');return;
   }
   if(target.id==='song-bars') {
-    const positions=[...(project.conductor?.tempos??[]),...(project.conductor?.anchors??[]),...map.markers].map(p=>decimal(p.beat));
-    const minimum=Math.max(project.beatsPerBar,...positions,...project.clips.map(c=>c.start+c.length),...project.tracks.flatMap(t=>t.automation.flatMap(a=>a.points.map(p=>p.beat))));
-    const lengthBeats=clamp(number(target.value,16)*project.beatsPerBar,minimum,4096);
-    if(lengthBeats!==number(target.value)*project.beatsPerBar)toast('配置と動きが収まる長さまでにしました');
-    commit({...project,lengthBeats,loop:{...project.loop,start:Math.min(project.loop.start,lengthBeats-.25),end:Math.min(project.loop.end,lengthBeats)}},'曲の長さを変更');return;
+    let minimum=project.beatsPerBar;
+    const fit=beat=>{if(compareBeat(beat,minimum)>0)minimum=beat;};
+    for(const p of [...(project.conductor?.tempos??[]),...(project.conductor?.anchors??[])])fit(p.beat);
+    for(const p of map.markers)fit(project.conductor.markers[p.index].beat??p.beat);
+    for(const clip of project.clips)fit(endBeat(clip));
+    for(const track of project.tracks)for(const lane of track.automation)for(const p of lane.points)fit(beatAt(p,'beat'));
+    const requested=number(target.value,16)*project.beatsPerBar;
+    const lengthBeats=limitBeat(requested,minimum,4096);
+    if(lengthBeats!==requested)toast('配置と動きが収まる長さまでにしました');
+    const loop=withBeats(project.loop,{
+      start:limitBeat(beatAt(project.loop,'start'),0,subBeat(lengthBeats,.25)),
+      end:limitBeat(beatAt(project.loop,'end'),0,lengthBeats),
+    });
+    commit(withBeats({...project,loop},{lengthBeats}),'曲の長さを変更');return;
   }
-  if(target.id==='quantize') {quantize=number(target.value,.25);for(const id of ['#note-start','#note-duration'])$(id).step=quantize||.01;renderEditor();return;}
+  if(target.id==='quantize') {quantize=decimal(target.value);renderEditor();return;}
   if(target.id==='auto-parameter') {autoParameter=target.value;autoSelected=-1;renderInspector();return;}
   if(target.dataset.trackMix) {commit(editTrack(project,target.dataset.id,{[target.dataset.trackMix]:number(target.value)}),'トラックのミックスを変更');return;}
-  if(target.id.startsWith('note-')) {editSelectedNoteField(target.id.slice(5),number(target.value));return;}
+  if(['note-start','note-duration','note-pitch','note-velocity'].includes(target.id)) {
+    const key=target.id.slice(5);
+    editSelectedNoteField(key,['duration','start'].includes(key)?readBeat(target.value):number(target.value));return;
+  }
   if(target.dataset.autoBeat!==undefined||target.dataset.autoValue!==undefined) {
     const index=Number(target.dataset.autoBeat??target.dataset.autoValue),points=clone(activeAutoPoints());
     const [min,max]=automationRange(autoParameter);
-    if(target.dataset.autoBeat!==undefined)points[index].beat=clamp(number(target.value),0,project.lengthBeats);
+    if(target.dataset.autoBeat!==undefined)points[index]=withBeats(points[index],{beat:limitBeat(readBeat(target.value),0,beatAt(project,'lengthBeats'))});
     else points[index].value=clamp(number(target.value),min,max);
     commit(putAutomation(project,trackId,autoParameter,points),'動きの点を編集');return;
   }
@@ -845,11 +994,15 @@ async function onChange(target) {
     const generator=target.value?{kind:target.value,steps:16,pulses:5,rotation:0,root:project.tuning.root,octaves:2,gate:.7,seed:1,degrees:[0,2,4,2],velocity:.8}:null;
     commit(editPattern(project,pattern.id,{generator}),'作り方を変更');return;
   }
-  let value=['text','color'].includes(target.type)?target.value:number(target.value);
+  let value=target.hasAttribute('data-beat')?readBeat(target.value):['text','color'].includes(target.type)?target.value:number(target.value);
   if(target.type==='number'||target.type==='range') {if(target.min!=='')value=Math.max(Number(target.min),value);if(target.max!=='')value=Math.min(Number(target.max),value);}
   if(scope==='track') {
     if(target.tagName==='SELECT')value=target.value;
     if(key==='instrument'&&value==='sample'&&!activeTrack().assetId) {$('#wav-file').click();renderInspector();return;}
+    if(key==='instrument'&&value!==activeTrack().instrument&&['piano','fracture'].includes(value)) {
+      const next={...activeTrack(),instrument:value};
+      commit(editTrack(project,trackId,{instrument:value,patch:presetPatch(next,0)}),'楽器を変更');return;
+    }
     commit(editTrack(project,trackId,{[key]:value}),'トラックを編集');
   } else if(scope==='synth') {
     const track=activeTrack(), settings=synthSettings(track);
@@ -860,8 +1013,15 @@ async function onChange(target) {
   } else if(scope==='patch') commit(editTrack(project,trackId,{patch:{...activeTrack().patch,[key]:value}}),'音色を編集');
   else if(scope==='pattern') {
     const pattern=activePattern();if(!pattern)return;
-    if(key==='length'&&isDirect(pattern))value=Math.max(value,...pattern.notes.map(n=>n.start+n.duration));
-    commit(editPattern(project,pattern.id,{[key]:value}),'音型を編集');
+    if(key==='length') {
+      value=limitBeat(value,.25,1024);
+      if(isDirect(pattern))for(const note of pattern.notes) {
+        const end=endBeat(note,'duration');
+        if(compareBeat(end,value)>0)value=end;
+      }
+      const changed=withBeats(pattern,{length:value});
+      commit({...project,patterns:project.patterns.map(p=>p===pattern?changed:p)},'音型を編集');
+    } else commit(editPattern(project,pattern.id,{[key]:value}),'音型を編集');
   } else if(scope==='clip') {
     if(!activeClip())return;
     if(key==='length')commit(resizeClip(project,clipId,value,0),'配置の長さを変更');
@@ -883,13 +1043,26 @@ function editSelectedNoteField(key,value) {
   const pattern=activePattern();if(!isDirect(pattern))return;
   const selected=pattern.notes.filter(n=>noteIds.has(n.id)),first=selected[0];if(!first)return;
   if(key==='pitch') {commit(moveNotes(project,pattern.id,[...noteIds],0,value-first.pitch,0,0),'音高を編集');return;}
-  if(key==='start') {commit(moveNotes(project,pattern.id,[...noteIds],value-first.start,0,0,0),'音符の位置を編集');return;}
-  const notes=pattern.notes.map(note=>noteIds.has(note.id)?{...note,[key]:key==='duration'?clamp(value,.03125,pattern.length-note.start):clamp(value,.01,1)}:note);
+  if(key==='start') {commit(moveNotes(project,pattern.id,[...noteIds],subBeat(value,beatAt(first,'start')),0,0,0),'音符の位置を編集');return;}
+  const notes=pattern.notes.map(note=>{
+    if(!noteIds.has(note.id))return note;
+    if(key==='duration') {
+      const max=subBeat(beatAt(pattern,'length'),beatAt(note,'start'));
+      return withBeats(note,{duration:limitBeat(value,limitBeat(.03125,0,max),max)});
+    }
+    return {...note,velocity:clamp(value,.01,1)};
+  });
   commit(editPattern(project,pattern.id,{notes}),'音符を編集');
 }
 
 function onPointerDown(event) {
   if(!loaded||event.button!==0||event.target.closest('button,input,select,textarea,dialog,#mixer-root,#film-root'))return;
+  const formant=event.target.closest('.fracture-map');
+  if(formant) {
+    event.preventDefault();
+    drag={kind:'formant',origin:project,formant,patch:activeTrack().patch,synth:synthSettings(activeTrack())};
+    onPointerMove(event);return;
+  }
   if(event.target.closest('#timeline,#piano,#auto-chart'))document.activeElement?.blur();
   const strength = event.target.closest('[data-strength]');
   if(strength) {
@@ -918,12 +1091,12 @@ function onPointerDown(event) {
     event.preventDefault();const id=clipElement.dataset.clip,clip=project.clips.find(c=>c.id===id);
     if(id!==clipId||range)selectClip(id);
     drag={kind:event.target.closest('[data-resize-clip]')?'clip-resize':'clip-move',id,origin:project,
-      x:event.clientX,y:event.clientY,start:clip.start,length:clip.length,trackIndex:project.tracks.findIndex(t=>t.id===clip.trackId),
+      x:event.clientX,y:event.clientY,start:clip.start,exactStart:beatAt(clip,'start'),length:clip.length,trackIndex:project.tracks.findIndex(t=>t.id===clip.trackId),
       scrollLeft:$('#timeline-scroll').scrollLeft,moved:false};return;
   }
   const noteElement=event.target.closest('[data-note]');
   if(noteElement) {
-    if(range) {range=null;renderTop();renderRange();}
+    if(range) {range=null;renderTop();renderRange();if(inspectorTab==='automation')renderInspector();}
     event.preventDefault();const id=noteElement.dataset.note,pattern=activePattern(),note=patternNotes(pattern).find(n=>n.id===id);
     if(event.shiftKey||event.ctrlKey||event.metaKey) {if(noteIds.has(id))noteIds.delete(id);else noteIds.add(id);}
     else if(!noteIds.has(id))noteIds=new Set([id]);
@@ -946,6 +1119,15 @@ function onPointerDown(event) {
 
 function onPointerMove(event) {
   if(!drag)return;
+  if(drag.kind==='formant') {
+    if(!drag.formant.isConnected) {onPointerCancel();return;}
+    drag.moved=true;
+    const {x,y}=new DOMPoint(event.clientX,event.clientY).matrixTransform(drag.formant.getScreenCTM().inverse());
+    const synth=formantPoint(drag.synth,x,y);
+    project=editTrack(drag.origin,trackId,{patch:{...drag.patch,synth}});
+    drag.formant.innerHTML=formantSketch(synth);
+    return;
+  }
   const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
   if(drag.kind==='velocity') {
     if(Math.abs(dy)<2&&!drag.moved)return;
@@ -959,7 +1141,7 @@ function onPointerMove(event) {
     drag.moved=true;
     const rect=(drag.overview?$('#overview'):$('#timeline')).getBoundingClientRect();
     const to=(event.clientX-rect.left)/drag.zoom;
-    range=selectRange(drag.from,to,event.altKey?0:quantize,project.lengthBeats);
+    range=selectRange(drag.from,to,event.altKey?0:quantize,beatAt(project,'lengthBeats'));
     renderRange();renderTop();return;
   }
   if(drag.kind.startsWith('clip')) {
@@ -970,7 +1152,9 @@ function onPointerMove(event) {
     if(drag.kind==='clip-resize')project=resizeClip(drag.origin,drag.id,drag.length+beatDelta,quantize||.0625);
     else {
       const trackIndex=clamp(drag.trackIndex+Math.round(dy/spacing()),0,project.tracks.length-1);
-      project=moveClip(drag.origin,drag.id,drag.start+beatDelta,project.tracks[trackIndex].id,quantize||.0625);
+      // Dragging straight onto another track must not quantize the onset.
+      const vertical=Math.abs(beatDelta*timelineZoom)<3;
+      project=moveClip(drag.origin,drag.id,vertical?drag.exactStart:drag.start+beatDelta,project.tracks[trackIndex].id,vertical?0:quantize||.0625);
     }
     renderTimeline();updatePlayhead();return;
   }
@@ -998,7 +1182,7 @@ function onPointerMove(event) {
   }
   if(drag.kind==='auto') {
     drag.moved=true;const x=(event.clientX-drag.chart.left)/drag.chart.width*240,y=(event.clientY-drag.chart.top)/drag.chart.height*145;
-    const point={beat:clamp(snap((x-16)/213*project.lengthBeats,quantize||.01),0,project.lengthBeats),value:autoValue(y)};
+    const point=pointFromGraph(x,y);
     const points=drag.points.map((p,i)=>i===drag.index?point:p);
     project=putAutomation(drag.origin,trackId,autoParameter,points);renderInspector();
   }
@@ -1006,6 +1190,7 @@ function onPointerMove(event) {
 function onPointerUp() {
   if(!drag)return;const gesture=drag;drag=null;$('#marquee')?.remove();
   if(gesture.kind==='range') {
+    if(inspectorTab==='automation')renderInspector();
     if(!gesture.moved) {
       if(gesture.overview) $('#timeline-scroll').scrollLeft=gesture.from*timelineZoom-$('#timeline-scroll').clientWidth/2;
       guarded(()=>transport('seek',gesture.from));
@@ -1014,7 +1199,7 @@ function onPointerUp() {
   }
   if(gesture.moved&&gesture.origin) {
     const next=project;project=gesture.origin;
-    const labels={'clip-move':'配置を移動','clip-resize':'配置の長さを変更','note-move':'音符を移動','note-resize':'音符の長さを変更',auto:'動きの点を移動',velocity:'強弱を調整'};
+    const labels={'clip-move':'配置を移動','clip-resize':'配置の長さを変更','note-move':'音符を移動','note-resize':'音符の長さを変更',auto:'動きの点を移動',velocity:'強弱を調整',formant:'母音の動きを変更'};
     commit(next,labels[gesture.kind]??'編集');
   } else if(gesture.kind==='marquee'&&gesture.moved)renderEditor();
 }
@@ -1027,10 +1212,11 @@ async function onDoubleClick(event) {
   if(event.target.closest('#note-grid')) {
     const pattern=activePattern();if(!isDirect(pattern)) {toast('先に「音符に確定」すると直接編集できます');return;}
     const rect=$('#piano').getBoundingClientRect(),step=12/project.tuning.divisions;
-    const start=clamp(snap((event.clientX-rect.left-58)/noteZoom,quantize||.001),0,pattern.length-.03125);
+    const start=limitBeat(gridBeat((event.clientX-rect.left-58)/noteZoom,quantize||.001),0,subBeat(beatAt(pattern,'length'),.03125));
     const pitch=clamp(snap(pitchHigh-(event.clientY-rect.top-24-pitchPixels/2)/pitchPixels,step),0,127);
     if(event.clientX-rect.left-58>pattern.length*noteZoom)return;
-    const newNote={id:uid('note'),start,duration:Math.min(quantize||.25,pattern.length-start),pitch,velocity:.8};
+    const duration=limitBeat(gridBeat(quantize||.25,quantize),0,subBeat(beatAt(pattern,'length'),start));
+    const newNote=withBeats({id:uid('note'),pitch,velocity:activeTrack()?.instrument==='piano'?pianoTouch:.8},{start,duration});
     noteIds=new Set([newNote.id]);commit(editPattern(project,pattern.id,{notes:[...pattern.notes,newNote]}),'音符を追加');await audition(pitch);return;
   }
   const lane=event.target.closest('[data-lane]');
@@ -1039,7 +1225,7 @@ async function onDoubleClick(event) {
   }
   if(event.target.closest('#auto-chart')&&!event.target.closest('[data-auto-point]')) {
     const rect=$('#auto-chart').getBoundingClientRect(),x=(event.clientX-rect.left)/rect.width*240,y=(event.clientY-rect.top)/rect.height*145;
-    const point={beat:clamp(snap((x-16)/213*project.lengthBeats,quantize||.01),0,project.lengthBeats),value:autoValue(y)};
+    const point=pointFromGraph(x,y);
     commit(putAutomation(project,trackId,autoParameter,[...activeAutoPoints(),point]),'動きの点を追加');
   }
 }
@@ -1061,7 +1247,11 @@ function onKeyDown(event) {
   if(command&&event.code==='Digit0') {event.preventDefault();switchWorkspace(false);fitSong();return;}
   if(command&&['KeyS','KeyO'].includes(event.code)&&!$('#modal').open) {
     event.preventDefault();if(event.repeat)return;
+    if(event.target.matches('input'))event.target.blur();
     if(event.code==='KeyS')guarded(saveProject);else confirmReplace(()=>$('#open-file').click());return;
+  }
+  if(event.target.matches('#note-start,#note-duration,[data-beat],[data-auto-beat]') && event.code==='Enter') {
+    event.preventDefault();event.target.blur();return;
   }
   if(event.target.closest('input,select,textarea,[contenteditable=true]')||$('#modal').open)return;
   if(mixing&&['Delete','Backspace','ArrowRight','ArrowLeft','ArrowUp','ArrowDown','KeyD','KeyA'].includes(event.code))return;
@@ -1075,8 +1265,15 @@ function onKeyDown(event) {
     else if(event.code==='KeyD') {
       const pattern=activePattern(),selected=patternNotes(pattern).filter(n=>noteIds.has(n.id));
       if(selected.length&&isDirect(pattern)) {
-        const offset=Math.max(...selected.map(n=>n.start+n.duration))-Math.min(...selected.map(n=>n.start));
-        const copies=selected.map(n=>({...n,id:uid('note'),start:n.start+offset})).filter(n=>n.start+n.duration<=pattern.length);
+        let first=beatAt(pattern,'length'),last=0;
+        for(const n of selected) {
+          const start=beatAt(n,'start'),end=endBeat(n,'duration');
+          if(compareBeat(start,first)<0)first=start;
+          if(compareBeat(end,last)>0)last=end;
+        }
+        const offset=subBeat(last,first);
+        const copies=selected.map(n=>withBeats({...n,id:uid('note')},{start:addBeat(beatAt(n,'start'),offset)}))
+          .filter(n=>compareBeat(endBeat(n,'duration'),beatAt(pattern,'length'))<=0);
         noteIds=new Set(copies.map(n=>n.id));commit(editPattern(project,pattern.id,{notes:[...pattern.notes,...copies]}),'音符を複製');
       } else duplicateSelected();
     }return;
@@ -1128,6 +1325,7 @@ function installEvents() {
   window.addEventListener('blur',()=>{for(const code of [...pressedKeys.keys()])releaseKey(code);});
   $('#timeline-scroll').addEventListener('scroll',()=>{$('#track-headers').scrollTop=$('#timeline-scroll').scrollTop;overviewWindow();});
   $('#piano-viewport').addEventListener('scroll',()=>{$('#velocity-scroll').scrollLeft=$('#piano-viewport').scrollLeft;});
+  $('#piano-viewport').addEventListener('wheel',zoomPitch,{passive:false});
   $('#track-headers').addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.shiftKey){e.preventDefault();$('#timeline-scroll').scrollTop+=e.deltaY;}},{passive:false});
   $('#open-file').addEventListener('change',event=>guarded(async()=>{const file=event.target.files[0];if(file)await openProjectFile(file);event.target.value='';}));
   $('#wav-file').addEventListener('change',event=>guarded(async()=>{const file=event.target.files[0];if(file)await importWav(file);event.target.value='';}));
@@ -1168,7 +1366,7 @@ async function boot() {
     clearInterval(pollTimer);pollTimer=setInterval(()=>pollStatus(),180);
     let localRecovery;
     try{localRecovery=JSON.parse(localStorage.getItem('aya.recovery.v1')??'null');}catch{}
-    if(localRecovery?.project&&stableJSON(localRecovery.project)!==stableJSON(project)) {
+    if(localRecovery?.project&&stableJSON(localRecovery.project)!==stableJSON(JSON.parse(JSON.stringify(project,beatReplacer)))) {
       notice('ブラウザに別の曲の自動回復データがあります。');
       const button=document.createElement('button');button.textContent='回復する';button.onclick=()=>confirmReplace(async()=>{await stopForReplace();const accepted=await api('compile',localRecovery.project);replaceProject(accepted.project,'自動回復しました');resolved=accepted.resolved;render();fitNotes();$('#notice').hidden=true;});$('#notice-text').append(' ',button);
     }

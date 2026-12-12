@@ -112,6 +112,15 @@ $ayaDemoResult = & $ayaPackagedScore render $ayaDemoProject $ayaDemoWave
 if ($LASTEXITCODE -ne 0) { throw "Could not render the synth example: $ayaDemoResult" }
 $ayaDemoReport = $ayaDemoResult | ConvertFrom-Json
 if ($ayaDemoReport.clippedSamples -ne 0 -or $ayaDemoReport.peak -le 0) { throw 'The example render clipped or was silent.' }
+$scoreExamples = Join-Path $ayaStage 'examples'
+$straight = Join-Path $scoreExamples 'straight.aya'
+$orbit = Join-Path $scoreExamples 'orbit.aya'
+& $ayaPackagedScore build (Join-Path $scoreExamples 'orbit.score.json') $straight
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the two-piano score.' }
+& $ayaPackagedScore weave $straight (Join-Path $scoreExamples 'orbit.weave.json') $orbit
+if ($LASTEXITCODE -ne 0) { throw 'Could not apply the two piano clocks.' }
+& $ayaPackagedScore build (Join-Path $scoreExamples 'growl.score.json') (Join-Path $scoreExamples 'growl.aya')
+if ($LASTEXITCODE -ne 0) { throw 'Could not build the Fracture example.' }
 $aurora = Join-Path $ayaStage 'examples\aurora.aya'
 $ayaReleaseWave = Join-Path $ayaRoot 'dist\aurora.wav'
 $ayaReleaseProject = Join-Path $ayaRoot 'dist\aurora.aya'

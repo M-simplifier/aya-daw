@@ -125,7 +125,7 @@ test('articulated voices expose expression, choir exposes vowels, presets leave 
     assert.equal(presetPatch(track,0).synth.fold,2);
     assert.deepEqual(track.patch.synth,{fold:2});
   }
-  assert.equal(availableAutomation(makeTrack(0,'synth')).length,8);
+  assert.deepEqual(availableAutomation(makeTrack(0,'synth')),['gain','pan','cutoff','wobbleRate','pmIndex','fold','drive','vowel','bend']);
   assert.notEqual(color('red;display:none'),'red;display:none');
 });
 

@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: aya
-version: 0.3.0
+version: 0.4.0
 synopsis: A local generative and microtonal composition studio
 license: MIT
 license-file: LICENSE
@@ -15,6 +15,8 @@ tested-with: GHC == 9.14.1
 build-type: Simple
 extra-source-files:
   docs/clap.md
+  docs/field.md
+  examples/field/*.json
   tests/clap/fixture.c
   tests/clap/run.mjs
   plugins/cbits/aya_clap.h
@@ -32,14 +34,15 @@ common shared
   build-depends: base >=4.22 && <4.23, aeson >=2.2 && <2.3,
     text >=2.1 && <2.2, bytestring >=0.12 && <0.13, containers >=0.8 && <0.9,
     scientific >=0.3 && <0.4, vector >=0.13 && <0.14, binary >=0.8 && <0.9,
-    base64-bytestring >=1.2 && <1.3, aya-audio ==0.3.0
+    base64-bytestring >=1.2 && <1.3, aya-audio ==0.4.0
 
 library
   import: shared
   hs-source-dirs: src
   exposed-modules: Aya.Project, Aya.Compile, Aya.Example, Aya.EnginePlan, Aya.Midi,
-    Aya.Conductor, Aya.Mix, Aya.Edit, Aya.Performance, Aya.Export, Aya.Analysis, Aya.Session
+    Aya.Time, Aya.Weave, Aya.Field, Aya.Conductor, Aya.Mix, Aya.Edit, Aya.Performance, Aya.Export, Aya.Analysis, Aya.Session
   other-modules: Aya.Edit.Protocol, Aya.Edit.Notes, Aya.Edit.Automation,
+    Aya.Edit.Merge, Aya.Field.Types, Aya.Field.Synthesis,
     Aya.Performance.Syntax, Aya.Export.Wave, Aya.Export.Request,
     Aya.Analysis.Loudness, Aya.Analysis.Spectrum
   build-depends: directory >=1.3 && <1.4, filepath >=1.5 && <1.6, temporary >=1.3 && <1.4
@@ -51,7 +54,7 @@ executable aya
   other-modules: Paths_aya
   autogen-modules: Paths_aya
   ghc-options: -threaded -rtsopts -with-rtsopts=-N1
-  build-depends: aya ==0.3.0, wai >=3.2 && <3.3, warp >=3.4.16 && <3.5,
+  build-depends: aya ==0.4.0, wai >=3.2 && <3.3, warp >=3.4.16 && <3.5,
     http-types >=0.12 && <0.13, network >=3.2 && <3.3, directory >=1.3 && <1.4,
     filepath >=1.5 && <1.6, time >=1.14 && <1.16, process >=1.6 && <1.7
 
@@ -59,14 +62,14 @@ executable aya-score
   import: shared
   hs-source-dirs: score plugins
   main-is: Main.hs
-  other-modules: Score, Mcp, Mcp.Protocol, Aya.Plugin.Clap, Paths_aya
+  other-modules: Score, Audition, FieldCommand, Mcp, Mcp.Protocol, Aya.Plugin.Clap, Paths_aya
   if os(windows) && arch(x86_64)
     other-modules: Aya.Plugin.Clap.Native, Aya.Plugin.Clap.Wave
     c-sources: plugins/cbits/aya_clap.c
     include-dirs: plugins/cbits, plugins/vendor/clap/include
   autogen-modules: Paths_aya
   ghc-options: -threaded -rtsopts -with-rtsopts=-N1
-  build-depends: aya ==0.3.0, directory >=1.3 && <1.4,
+  build-depends: aya ==0.4.0, directory >=1.3 && <1.4,
     filepath >=1.5 && <1.6, temporary >=1.3 && <1.4, transformers >=0.6 && <0.7,
     process >=1.6 && <1.7
 
@@ -75,7 +78,7 @@ test-suite model-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/model
   main-is: Main.hs
-  build-depends: aya ==0.3.0, QuickCheck >=2.18 && <2.20,
+  build-depends: aya ==0.4.0, QuickCheck >=2.18 && <2.20,
     directory >=1.3 && <1.4, filepath >=1.5 && <1.6
 
 test-suite time-tests
@@ -83,7 +86,7 @@ test-suite time-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/time
   main-is: Main.hs
-  build-depends: aya ==0.3.0, QuickCheck >=2.18 && <2.20
+  build-depends: aya ==0.4.0, QuickCheck >=2.18 && <2.20
 
 test-suite mix-tests
   import: shared
@@ -91,15 +94,16 @@ test-suite mix-tests
   hs-source-dirs: tests/mix audio src
   main-is: Main.hs
   other-modules: Aya.Audio.Mix, Aya.Audio.Mix.Graph, Aya.Audio.Mix.Runtime,
-    Aya.Audio.Mix.DSP, Aya.Mix
+    Aya.Audio.Mix.DSP, Aya.Audio.Checkpoint, Aya.Mix
   ghc-options: -rtsopts
 
 test-suite voice-tests
   import: shared
   type: exitcode-stdio-1.0
-  hs-source-dirs: tests/voice
+  hs-source-dirs: tests/voice tests/fracture
+  other-modules: FractureChecks
   main-is: Main.hs
-  build-depends: aya ==0.3.0, directory >=1.3 && <1.4,
+  build-depends: aya ==0.4.0, directory >=1.3 && <1.4,
     filepath >=1.5 && <1.6, temporary >=1.3 && <1.4
 
 test-suite edit-tests
@@ -107,21 +111,21 @@ test-suite edit-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/edit
   main-is: Main.hs
-  build-depends: aya ==0.3.0, QuickCheck >=2.18 && <2.20
+  build-depends: aya ==0.4.0, QuickCheck >=2.18 && <2.20
 
 test-suite performance-tests
   import: shared
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/performance
   main-is: Main.hs
-  build-depends: aya ==0.3.0
+  build-depends: aya ==0.4.0
 
 test-suite export-tests
   import: shared
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/export
   main-is: Main.hs
-  build-depends: aya ==0.3.0, directory >=1.3 && <1.4,
+  build-depends: aya ==0.4.0, directory >=1.3 && <1.4,
     filepath >=1.5 && <1.6, temporary >=1.3 && <1.4
 
 test-suite analysis-tests
@@ -129,5 +133,26 @@ test-suite analysis-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests/analysis
   main-is: Main.hs
-  build-depends: aya ==0.3.0, directory >=1.3 && <1.4,
+  build-depends: aya ==0.4.0, directory >=1.3 && <1.4,
     filepath >=1.5 && <1.6, temporary >=1.3 && <1.4
+
+test-suite clock-laws
+  import: shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: tests/clocks
+  main-is: Main.hs
+  build-depends: aya ==0.4.0, QuickCheck >=2.18 && <2.20
+
+test-suite field-tests
+  import: shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: tests/field
+  main-is: Main.hs
+  build-depends: aya ==0.4.0
+
+test-suite bend-tests
+  import: shared
+  type: exitcode-stdio-1.0
+  hs-source-dirs: tests/bend
+  main-is: Main.hs
+  build-depends: aya ==0.4.0

@@ -1,3 +1,5 @@
+import {beatReplacer,projectBeats} from './beats.js';
+
 export class ApiError extends Error {
   constructor(message, details = [], kind = 'request') { super(message); this.name = 'ApiError'; this.details = details; this.kind = kind; }
 }
@@ -7,7 +9,7 @@ export async function api(path, body, {signal, keepalive = false} = {}) {
   try {
     response = await fetch(`/api/${path}`, {method: body === undefined ? 'GET' : 'POST',
       headers: body === undefined ? {} : {'Content-Type': 'application/json'},
-      body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive});
+      body: body === undefined ? undefined : JSON.stringify(body,beatReplacer), signal, keepalive});
   } catch(error) { throw new ApiError(error.message, [], 'connection'); }
   let data;
   try { data = await response.json(); } catch { throw new ApiError(`応答を読めませんでした (${response.status})`); }
@@ -16,6 +18,9 @@ export async function api(path, body, {signal, keepalive = false} = {}) {
     const message = typeof data.error === 'string' ? data.error : data.error?.message ?? data.message ?? details[0]?.message ?? `処理に失敗しました (${response.status})`;
     throw new ApiError(message, details);
   }
+  if (data?.project?.schemaVersion) projectBeats(data.project);
+  if (data?.schemaVersion && data?.patterns) projectBeats(data);
+  if (data?.resolved?.patterns) projectBeats(data.resolved);
   return data;
 }
 

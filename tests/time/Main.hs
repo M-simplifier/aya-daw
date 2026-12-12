@@ -2,13 +2,15 @@
 module Main (main) where
 
 import qualified Aya.Audio.Types as Audio
-import Aya.Compile (compileProject, compiledTimeline, compiledResolved, resolvedNotes, resolvedStart, resolvedDuration)
+import Aya.Compile (compileProject, compiledProject, compiledTimeline, compiledResolved, materialize,
+                    resolvedNotes, resolvedStart, resolvedDuration)
 import Aya.Conductor
+import qualified Aya.Edit as Edit
 import Aya.EnginePlan (beatFrame, toAudioPlan)
 import qualified Aya.Midi as Midi
 import qualified Aya.Project as Project
 import Control.Monad (unless)
-import Data.Aeson (eitherDecode, encode)
+import Data.Aeson (Value(String), eitherDecode, encode, object, toJSON, (.=))
 import Data.Aeson.Types (parseEither)
 import Data.Binary.Put
 import qualified Data.ByteString as BS
@@ -55,6 +57,17 @@ main = do
         actual <- either (Left . map show) Right (compileProject reopened >>= toAudioPlan)
         expected <- either (Left . map show) Right (compileProject intervalProject >>= toAudioPlan)
         pure (Project.projectConductor reopened == pictureConductor && actual == expected)
+    , expectValue "written beats use exact readable decimals and bounded fractions" beatJSON
+    , expect "written triplets survive JSON at an independently calculated frame tie" $
+        let onset = Project.beat (7%24)
+        in savedBeatClock onset 6562
+    , expect "legacy decimals keep their original sample positions, including either side of a tie" $
+        and <$> sequence
+          [ decimalClock "0.2916666666666667" 6563
+          , decimalClock "0.291666666666666666" 6562
+          ]
+    , expect "automation edits preserve fractional points and scope boundaries" exactAutomationEdit
+    , expectValue "materializing a transformed pattern checks the file precision bound" materializePrecision
     , expect "the audio plan uses one clock for note endpoints, loop, automation and tempo" audioPlanClock
     , expectValue "the slowest active tempo sets delay capacity" delayCapacityClock
     , expectValue "sample collisions report the affected note, loop or automation" sampleCollisions
@@ -63,8 +76,9 @@ main = do
     , expect "SMF export reports tempo quantization" quantizedExport
     , expect "SMF assigns a GM program to each new pitched instrument" gmProgramRoundTrip
     ]
-  law <- quickCheckWithResult stdArgs {maxSuccess=400} propClockLaws
-  unless (and checks && isSuccess law) exitFailure
+  clockLaw <- quickCheckWithResult stdArgs {maxSuccess=400} propClockLaws
+  beatLaw <- quickCheckWithResult stdArgs {maxSuccess=400} propBeatRoundTrip
+  unless (and checks && all isSuccess [clockLaw,beatLaw]) exitFailure
 
 expect :: Show e => String -> Either e Bool -> IO Bool
 expect name result = do
@@ -108,6 +122,94 @@ exactJSON = and
   , eitherDecode "{}" == Right emptyConductor
   ]
   where precise = Conductor [TempoChange (1%3) (60000000%500001)] [SyncPoint (4%3) (7%11)] []
+
+beatJSON :: Bool
+beatJSON = and
+  [ toJSON (Project.beat (7%24)) == String "7/24"
+  , toJSON (Project.beat (1%8)) == toJSON (0.125 :: Double)
+  , eitherDecode "\"-14/48\"" == Right (Project.beat ((-7)%24))
+  , eitherDecode "0.123456789012345678901234" == Right (Project.beat (123456789012345678901234%10^(24 :: Int)))
+  , map roundTrip [1%10^(24 :: Int), 1%10^(1023 :: Int), 10^(1023 :: Int)] == [True,True,True]
+  , all badBeat ["\"1/0\"","\"1/-2\"","\"1/2/3\"","\" /2\"","\"1.5/2\"","true","null",
+                 "1e1000000","1e-1000000",encode (String (Text.replicate 1025 "1" <> "/2"))]
+  ]
+  where
+    roundTrip value = let written = Project.beat value in eitherDecode (encode written) == Right written
+    badBeat input = isLeft (eitherDecode input :: Either String Project.Beat)
+
+propBeatRoundTrip :: Property
+propBeatRoundTrip =
+  forAll (chooseInteger (-10^(15 :: Int),10^(15 :: Int))) $ \n ->
+  forAll (oneof [chooseInteger (1,1000000), ((10 :: Integer) ^) <$> chooseInt (0,32)]) $ \d ->
+    let written = Project.beat (n%d)
+    in counterexample (show (encode written)) (eitherDecode (encode written) === Right written)
+
+decimalClock :: LBS.ByteString -> Integer -> Either [String] Bool
+decimalClock source expectedFrame = do
+  written <- either (Left . pure) Right (eitherDecode source)
+  savedBeatClock written expectedFrame
+
+beatFixture :: Project.Beat -> Project.Project
+beatFixture onset = Project.emptyProject
+  { Project.projectTempo = 128
+  , Project.projectLengthBeats = Project.beat (5%3)
+  , Project.projectLoop = Project.Loop True onset (Project.beat (11%12))
+  , Project.projectTracks = [track]
+  , Project.projectPatterns = [patternValue]
+  , Project.projectClips = [placement 0, (placement (Project.beat (5%6)))
+      {Project.clipId = Project.Id "beat-copy", Project.clipEdits =
+        [Project.Inserted (Project.Note (Project.Id "+1") (Project.beat (7%24)) (Project.beat (1%12)) 67 0.4)]}]
+  }
+  where
+    track = (Project.defaultTrack (Project.Id "beat-track") "Clock" Project.Bell)
+      { Project.trackAutomation = [Project.Automation Project.Gain [Project.Point onset 0.5]] }
+    patternValue = Project.Pattern (Project.Id "beat-pattern") "Pulse" (Project.beat (2%3))
+      [Project.Note (Project.Id "beat-note") onset 0.125 60 0.6] Nothing []
+    placement start = Project.Clip (Project.Id "beat-clip") (Project.trackId track)
+      (Project.patternId patternValue) start (Project.patternLength patternValue) 0 1
+
+savedBeatClock :: Project.Beat -> Integer -> Either [String] Bool
+savedBeatClock onset expectedFrame = do
+  let written = beatFixture onset
+      planOf = either (Left . map show) Right . (>>= toAudioPlan) . compileProject
+  reopened <- either (Left . pure) Right (eitherDecode (encode written))
+  before <- planOf written
+  after <- planOf reopened
+  -- At 128 BPM one beat is 22,500 samples. 7/24 lands at 6,562.5.
+  let frame = fromInteger expectedFrame
+  pure (reopened == written && before == after && Audio.planLengthFrames after == 37500
+    && take 1 (map Audio.noteStartFrame (Audio.planNotes after)) == [frame]
+    && Audio.planLoop after == Just (frame,20625)
+    && concatMap Audio.trackAutomation (Audio.planTracks after) == [Audio.Automation Audio.Gain [(frame,0.5)]])
+
+exactAutomationEdit :: Either [String] Bool
+exactAutomationEdit = do
+  let original = beatFixture (Project.beat (7%24))
+      request = object
+        [ "scope" .= object ["trackId" .= String "beat-track", "start" .= String "7/24", "end" .= String "11/12",
+                            "parameter" .= Project.Gain]
+        , "operations" .= [object ["op" .= String "automation", "parameter" .= Project.Gain,
+                                   "points" .= [Project.Point (Project.beat (1%3)) 0.8]]] ]
+      expected = Audio.Automation Audio.Gain [(6562,0.5),(7500,0.8),(20625,0.5)]
+      checked outcome = either (Left . map show) Right outcome
+  (proposed,report) <- checked (Edit.propose original request)
+  (applied,_) <- checked (Edit.apply original report)
+  saved <- either (Left . pure) Right (eitherDecode (encode (compiledProject applied)))
+  plan <- checked (compileProject saved >>= toAudioPlan)
+  pure (compiledProject proposed == saved && concatMap Audio.trackAutomation (Audio.planTracks plan) == [expected])
+
+materializePrecision :: Bool
+materializePrecision =
+  either (const False) (const True) (compileProject project)
+    && isSpecificError "beat-precision" (materialize project (Project.Id "picture-pattern"))
+  where
+    tiny = Project.beat (1%10^(1023 :: Int))
+    prepare patternValue = patternValue
+      { Project.patternNotes =
+          [ note {Project.noteStart = tiny, Project.noteDuration = 0.5}
+          | note <- Project.patternNotes patternValue ]
+      , Project.patternTransforms = [Project.Transform Project.Stretch 1.1] }
+    project = intervalProject {Project.projectPatterns = map prepare (Project.projectPatterns intervalProject)}
 
 intervalProject :: Project.Project
 intervalProject = Project.emptyProject
@@ -161,11 +263,13 @@ isSpecificError code = either (any ((==code) . Project.errorCode)) (const False)
 importClock :: Either [Project.DomainError] Bool
 importClock = do
   (project,_) <- Midi.importMidi "PPQN fixture" midiFixture
-  compilation <- compileProject project
+  reopened <- either (Left . Project.problem "midi" "project-roundtrip" . Text.pack) Right
+    (eitherDecode (encode project))
+  compilation <- compileProject reopened
   let timeline = compiledTimeline compilation
       notes = resolvedNotes (compiledResolved compilation)
   plan <- toAudioPlan compilation
-  pure (map resolvedStart notes == [Project.beat (1%3)]
+  pure (reopened == project && map resolvedStart notes == [Project.beat (1%3)]
     && map resolvedDuration notes == [1]
     && timelineTempos timeline == [(0,60000000%500001),(1,80)]
     && beatToSeconds timeline (4%3) == 750001%1000000

@@ -23,6 +23,7 @@ import qualified Data.ByteString.Lazy as LBS
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
@@ -101,7 +102,7 @@ openWorkspace requested = do
             Left issue | isAlreadyExistsError issue -> createFresh root base (ordinal + 1)
             Left issue -> reject "workspace" "io" (Text.pack (ioeGetErrorString issue))
 
-data Tool = Inspect | Schema | Query | Propose | Preview | Apply | Discard | Save | Export | Perform
+data Tool = Inspect | Schema | Query | Propose | Preview | Apply | Discard | Save | Export | Perform | Merge
   deriving (Eq, Enum, Bounded)
 
 tools :: [Tool]
@@ -122,6 +123,7 @@ toolName tool = case tool of
   Save -> "aya_save"
   Export -> "aya_export"
   Perform -> "aya_perform"
+  Merge -> "aya_merge"
 
 data Page = Page !Int !Int
 data Section = Tracks | Patterns | Markers | Buses
@@ -133,6 +135,7 @@ data Command
   | ReadSchema !SchemaKind
   | ReadScope !Value !Collection !Page !(Maybe Text)
   | MakeProposal !Value
+  | MergeProposals ![Text]
   | RenderPreview !Export.ExportRequest !(Maybe Text) !Bool
   | CommitProposal !Text
   | DiscardProposal !Text
@@ -150,6 +153,11 @@ parseCommand tool args = do
     Query -> ReadScope <$> args .: "scope" <*> choice "collection" "notes" collections
       <*> parsePage <*> args .:! "proposalId"
     Propose -> MakeProposal <$> args .: "request"
+    Merge -> do
+      ids <- args .: "proposalIds"
+      unless (length ids >= 2 && length ids <= 6 && Set.size (Set.fromList ids) == length ids) $
+        fail "Use two to six distinct proposal IDs."
+      pure (MergeProposals ids)
     Preview -> do
       range <- args .: "range" :: Parser Object
       request <- parseJSON (object ["mode" .= String "range", "format" .= String "pcm16", "range" .= range])
@@ -225,13 +233,13 @@ execute session command = case command of
   MakeProposal request -> do
     when (Map.size (proposals session) >= 6) $
       reject "proposal" "capacity" "Apply one of the six pending proposals or use aya_discard before creating another."
-    ((compilation, _), report) <- checked (Session.prepareEdit Edit.propose base request)
-    let ident = "proposal-" <> shown (nextProposal session)
-        fields = jsonFields report
-    stamped <- maybe (reject "proposal" "invalid-report" "The edit engine did not return a stamped request.") pure (Keys.lookup "request" fields)
-    let next = session {nextProposal = nextProposal session + 1,
-          proposals = Map.insert ident (Proposal (compiledProject compilation) stamped) (proposals session)}
-    reply next $ proposalSummary ident session report
+    prepared <- checked (Session.prepareEdit Edit.propose base request)
+    register [] prepared
+  MergeProposals ids -> do
+    sources <- traverse (findProposal session) ids
+    let request = object ["proposals" .= [stamped | Proposal _ stamped <- sources]]
+    prepared <- checked (Session.prepareEdit Edit.merge base request)
+    register ids prepared
   RenderPreview request proposalId inline -> do
     candidate <- traverse (\ident -> findProposal session ident >>= checked . Session.prepare . proposalScore) proposalId
     let takes = ("before", current session) : maybe [] (\after -> [("after", after)]) candidate
@@ -275,13 +283,23 @@ execute session command = case command of
   where
     base = compiledProject (fst (current session))
     reply next structured = pure (next, structured, [])
+    register sources ((compilation, _), report) = do
+      let ident = "proposal-" <> shown (nextProposal session)
+          fields = jsonFields report
+      stamped <- maybe (reject "proposal" "invalid-report" "The edit engine did not return a stamped request.") pure (Keys.lookup "request" fields)
+      let retained = foldr Map.delete (proposals session) sources
+          next = session {nextProposal = nextProposal session + 1,
+            proposals = Map.insert ident (Proposal (compiledProject compilation) stamped) retained}
+          summary = proposalSummary ident session report
+      reply next $ if null sources then summary else
+        Object (Keys.insert "mergedProposalIds" (toJSON sources) (jsonFields summary))
 
 proposalScore :: Proposal -> Project
 proposalScore (Proposal project _) = project
 
 findProposal :: Session -> Text -> SessionIO Proposal
 findProposal session ident = maybe
-  (reject "proposalId" "stale-proposal" "This proposal is unavailable for the current session revision. Query and propose again.") pure
+  (reject "proposalId" "stale-proposal" (ident <> " is unavailable for the current session revision. Query and propose again.")) pure
   (Map.lookup ident (proposals session))
 
 proposalSummary :: Text -> Session -> Value -> Value
@@ -451,6 +469,9 @@ toolSchema tool = case tool of
   Export -> ("Write the current mix or stems as WAV plus a manifest. Use aya_schema (export) for ranges, loop tails, targets and cues.", [], ["request" .= Export.exportSchema])
   Perform -> ("Replay a deterministic event take and export it using the current score. Use aya_schema (performance) for the rules and events format.", ["rules", "events"],
     ["rules" .= ruleDocument, "events" .= eventDocument, "request" .= Export.exportSchema])
+  Merge -> ("Combine independent pending proposals from the current score. Replaces the source IDs with one new ID for audition and possible apply.", ["proposalIds"],
+    ["proposalIds" .= object ["type" .= String "array", "items" .= string, "uniqueItems" .= True,
+                              "minItems" .= (2 :: Int), "maxItems" .= (6 :: Int)]])
   where
     ruleDocument = record ["version", "rules"] ["version" .= v1, "rules" .= records, "silenceOn" .= string]
     eventDocument = record ["version", "events"] ["version" .= v1, "events" .= records]

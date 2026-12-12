@@ -1,13 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Edit.Protocol
   ( Scope(..), Selection(..), Request(..), Operation(..), Target(..), Action(..), Change(..)
-  , parseScope, parseRequest, revision, stampedRequest, editSchema
+  , parseScope, parseRequest, revision, fingerprint, stampedRequest, editSchema
   , Result, ensure, failure, inside, overlaps, includesClip, includesId
-  , includesLane, frameAt, display
+  , includesLane, frameAt, display, decodeAt, only
   ) where
 
 import Aya.Compile (Compilation, compiledTimeline)
-import Aya.Conductor (beatToFrame, parseTimeRational, timeRationalJSON)
+import Aya.Conductor (beatToFrame)
 import Aya.Project
 import Control.Monad (unless, when)
 import Data.Aeson hiding (Result)
@@ -96,19 +96,24 @@ frameAt compiled = beatToFrame (compiledTimeline compiled) . toRational
 -- An optimistic concurrency check, never a signature or an access token.
 -- Bind to the selection as well, so a pasted reply cannot widen it by typo.
 revision :: Project -> Scope -> Text
-revision project scope = "edit1-" <> Text.pack (showHex fingerprint "")
+revision project scope = "edit1-" <> fingerprint (project,area)
   where
-    fingerprint = BL.foldl' step (14695981039346656037 :: Word64) (encode (project,area))
-    area = (trackId (scopeTrack scope), at (scopeStart scope), at (scopeEnd scope), target)
-    at = timeRationalJSON . toRational
+    area = (trackId (scopeTrack scope), scopeStart scope, scopeEnd scope, target)
     target = case selection scope of
       WholeRange -> Null
       Notes clip keys -> object ["clipId" .= clip,"noteIds" .= keys]
       Lane p -> object ["parameter" .= p]
+
+fingerprint :: ToJSON a => a -> Text
+fingerprint input = Text.pack (showHex digest "")
+  where
+    digest = BL.foldl' step (14695981039346656037 :: Word64) (encode input)
     step acc byte = (acc `xor` fromIntegral byte) * 1099511628211
 
 stampedRequest :: Text -> Request -> Value
-stampedRequest token = Object . KeyMap.insert "revision" (String token) . requestJSON
+stampedRequest token request = Object $
+  KeyMap.insert "revision" (String token) $
+  KeyMap.insert "scope" (Object (scopeJSON (requestScope request))) (requestJSON request)
 
 decodeAt :: Text -> (Value -> Parser a) -> Value -> Result a
 decodeAt path parse value = case parseEither parse value of
@@ -121,7 +126,7 @@ only label allowed o = case filter (`notElem` allowed) (KeyMap.keys o) of
   key:_ -> fail ("Unknown " ++ label ++ " field " ++ show key ++ ". Expected " ++ show allowed)
 
 readBeat :: Value -> Parser Beat
-readBeat = fmap beat . parseTimeRational "Beat"
+readBeat = parseJSON
 
 atKey :: Object -> Key -> (Value -> Parser a) -> Parser a
 atKey o k parse = (o .: k) >>= \v -> parse v <?> Key k
@@ -135,7 +140,10 @@ parseScope project value = do
   track <- case find ((==tid) . trackId) (projectTracks project) of
     Just t -> Right t
     Nothing -> failure "scope.trackId" "missing-track" ("Unknown track ID " <> unId tid)
-  let s = Scope track begin end filterBy o
+  let writtenScope = if KeyMap.member "start" o
+        then KeyMap.insert "start" (toJSON begin) (KeyMap.insert "end" (toJSON end) o)
+        else o
+      s = Scope track begin end filterBy writtenScope
   ensure (0 <= begin && begin < end && end <= projectLengthBeats project)
     "scope" "edit-range" "Use 0 <= start < end <= lengthBeats, or startBar (first bar = 1) and bars."
   case filterBy of
@@ -255,10 +263,14 @@ parseOperation = withObject "operation" $ \o -> do
 
 editSchema :: Value
 editSchema = object
-  [ "units" .= String "Absolute quarter-note beats [start,end), also fraction strings on note edits. Pitches in semitones. Velocity after clip gain in [0,min(1,gain)]."
+  [ "units" .= String "Absolute quarter-note beats [start,end), as decimal numbers or fractions such as 7/24. Pitches in semitones. Velocity after clip gain in [0,min(1,gain)]."
   , "scope" .= object ["trackId" .= String "bronze-bell","start" .= (8::Int),"end" .= (12::Int)]
   , "selectors" .= String "Or startBar + bars (first bar = 1). Optional clipId and/or nonempty noteIds from query for notes only. Optional parameter for automation only."
   , "workflow" .= String "query returns revision and scope. Send both with operations to propose. Pass its report or stamped request to apply. A new query is required after a change."
+  , "merge" .= object
+      [ "proposals" .= String "Supply two to six reviewed reports or stamped requests from this exact project. A merged request counts as its original proposals."
+      , "conflicts" .= String "Each resolved note ID may change once. Writes to the same automation lane require disjoint ranges and compatible boundary points."
+      , "workflow" .= String "Preview the resulting report and pass it to apply. The base project stays unchanged until apply." ]
   , "request" .= object
       ["scope" .= object ["trackId" .= String "bronze-bell","startBar" .= (3::Int),"bars" .= (1::Int)]
       ,"operations" .= [object ["op" .= String "transpose","semitones" .= (0.25::Double)]]]

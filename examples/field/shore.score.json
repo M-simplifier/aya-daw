@@ -1,0 +1,38 @@
+{
+  "version":1, "id":"shore", "title":"雨の向こうの汀",
+  "tempo":60, "bars":20, "beatsPerBar":4, "masterGain":1.42,
+  "silenceFrame":3840000,
+  "conductor":{"markers":[
+    {"name":"軒から最初のひと粒","seconds":0.41},
+    {"name":"雨宿りを終える","seconds":9.31},
+    {"name":"浅瀬に踏み込む","seconds":24.01},
+    {"name":"尾根の風","seconds":37.6},
+    {"name":"岬を回る","seconds":44.08},
+    {"name":"砕けた波が足もとまで","seconds":54.37},
+    {"name":"水が岩に返る","seconds":62.37},
+    {"name":"潮だまりのふた粒","seconds":76.39}
+  ]},
+  "assets":[
+    {"id":"weather-wav","file":"shore-weather.wav"},
+    {"id":"channel-wav","file":"shore-channel.wav"},
+    {"id":"near-wav","file":"shore-near.wav"}
+  ],
+  "tracks":[
+    {"id":"weather","name":"軒の雨、尾根の風","instrument":"sample","asset":"weather-wav",
+     "color":"#639bdd","gain":1,"pan":0,"patch":{"attack":0.001,"release":0.008,"cutoff":20000,"resonance":0.15,"delaySend":0}},
+    {"id":"channel","name":"谷川から波打ち際へ","instrument":"sample","asset":"channel-wav",
+     "color":"#2ca796","gain":1,"pan":0,"patch":{"attack":0.001,"release":0.008,"cutoff":20000,"resonance":0.15,"delaySend":0}},
+    {"id":"near","name":"しずく、足音、飛沫","instrument":"sample","asset":"near-wav",
+     "color":"#dd9563","gain":1,"pan":0,"patch":{"attack":0.001,"release":0.008,"cutoff":20000,"resonance":0.15,"delaySend":0}}
+  ],
+  "patterns":[
+    {"id":"sky-line","length":80,"notes":[[0,80,60,1]]},
+    {"id":"water-line","length":80,"notes":[[0,80,60,1]]},
+    {"id":"foot-line","length":80,"notes":[[0,80,60,1]]}
+  ],
+  "clips":[
+    {"track":"weather","pattern":"sky-line","at":0},
+    {"track":"channel","pattern":"water-line","at":0},
+    {"track":"near","pattern":"foot-line","at":0}
+  ]
+}

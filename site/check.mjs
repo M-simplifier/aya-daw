@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { pages } from './scripts/build-pages.mjs';
-import { site, repo, assets, version, sample, read, hash, assetHash, checkMp3, json } from './scripts/media.mjs';
+import { site, repo, assets, version, sample, read, hash, assetHash, checkMp3, json, downloadable } from './scripts/media.mjs';
+import { readHeads } from './scripts/clocks.mjs';
 import { choices, circuit, study, firstVoice } from './scripts/music.mjs';
 
 const base = new URL('https://m-simplifier.github.io/aya-daw/');
@@ -14,7 +15,8 @@ assert.deepEqual(files.map(f=>f.route).sort(), ['', 'developers/', 'en/', 'en/de
 const generated = new Map(files.map(f=>[f.name,f.html]));
 const releaseNames = new Set(['Aya-Windows-x64.zip','aurora.aya','aurora.wav']);
 const media = JSON.parse(read('media-sources.json'));
-const songs = ['aurora', ...choices.map(n=>'chime-'+n), 'original','revised','east','west'];
+const features = ['orbit','straight','second-swell'];
+const songs = [...features,'aurora', ...choices.map(n=>'chime-'+n), 'original','revised','east','west'];
 assert.equal(media.version,version);
 assert.deepEqual(Object.keys(media.music).sort(),[...songs].sort());
 const linked = new Set();
@@ -61,7 +63,7 @@ for (const {route,name,html} of files) {
       assert.ok(statSync(path.join(repo,file)).isFile(),name+': missing linked source '+file);
       sources++;
     } else {
-      assert.ok(reference === repository.slice(0,-1) || reference === repository+'releases/tag/v'+version ||
+      assert.ok(reference === 'https://conal.net/papers/icfp97/' || reference === repository.slice(0,-1) || reference === repository+'releases/tag/v'+version ||
         (reference.startsWith(release) && releaseNames.has(reference.slice(release.length))), 'Unexpected link '+reference);
     }
     if (type==='img') {
@@ -75,15 +77,23 @@ for (const {route,name,html} of files) {
     }
   }
   const recordings = [...html.matchAll(/<audio\b[^>]*src="[^"]*\/([^"/]+)\.mp3"/g)].map(match=>match[1]);
-  const expected = songs.filter(song=>developer?song!=='aurora':song==='aurora'||song.startsWith('chime-'));
+  const expected = songs.filter(song=>developer ? song==='orbit' || (song!=='aurora' && !features.includes(song))
+    : features.includes(song) || song==='aurora' || song.startsWith('chime-'));
   assert.deepEqual(recordings.sort(),expected.sort());
   assert.deepEqual([...html.matchAll(/data-period="(\d+)"/g)].map(m=>+m[1]),choices);
   if (developer) {
-    for (const word of ['124,800','beatToFrame','toAudioPlan','compileProject','preparePlan','WASAPI','propose','apply','perform']) assert.ok(html.includes(word));
-    for (const [,example] of html.matchAll(/\bexamples\/([a-z.\-]+\.json)/g)) JSON.parse(sample(example));
+    for (const word of ['124,800','beatToFrame','toAudioPlan','compileProject','preparePlan','WASAPI','propose','apply','perform','merge','bend','Fracture','Piano.hs','14.50 s','17.33 s']) assert.ok(html.includes(word),word);
+    for (const [,example] of html.matchAll(/\bexamples\/((?:field\/)?[a-z.\-]+\.json)/g)) JSON.parse(sample(example));
     assert.match(html,/apply original\.aya proposal\.json revised\.aya/);
     assert.ok(html.includes('data-take="1"'));
+    assert.ok(html.includes('weave straight.aya examples/orbit.weave.json orbit.aya'));
+    assert.match(html,/field render examples\/field\/second-swell\.json air\.wav breath/);
+    assert.match(html,/audition iris\.aya examples\/audition\.json iris-listening/);
+    assert.deepEqual([...html.matchAll(/data-jump="([\d.]+)"/g)].map(m=>+m[1]),[13.8,22]);
   } else {
+    assert.deepEqual([...html.matchAll(/data-dial="([LR])"/g)].map(m=>m[1]),['L','R']);
+    assert.deepEqual([...html.matchAll(/data-mode="([^"]+)"/g)].map(m=>m[1]),['orbit','straight']);
+    assert.deepEqual([...html.matchAll(/data-seek="(\d+)"/g)].map(m=>+m[1]),[8,22,38]);
     for(const file of releaseNames) assert.ok(html.includes(`href="${release+file}"`));
     assert.equal((html.match(/data-slot=/g)??[]).length,8);
     assert.deepEqual([...html.matchAll(/data-jump="([\d.]+)"/g)].map(m=>+m[1]),[0,18.2,154.6]);
@@ -121,7 +131,23 @@ for (const [name,entry] of Object.entries(media.music)) {
     for (const [file,digest] of Object.entries(examples)) assert.equal(hash(sample(file)),digest,file+' changed');
   }
 }
-for (const [a,b] of [['original','revised'],['east','west'],['chime-13','chime-12'],['chime-13','chime-16']]) {
+for (const [file,input] of Object.entries(downloadable)) assert.equal(hash(sample(input)),assetHash(file),file+' is stale');
+assert.equal(media.music['second-swell'].pcm.frames,12*48000);
+assert.equal(media.music['second-swell'].peaks.length,120);
+assert.equal(Math.max(...media.music['second-swell'].peaks),100);
+const {gestures} = JSON.parse(sample('field/second-swell.json'));
+assert.ok(gestures.some(g=>g.id==='air'&&g.group==='breath'&&g.at===5.42));
+const reed = gestures.find(g=>g.id==='reed');
+assert.equal(reed.at,6.18);
+assert.equal(reed.hz.at(-1)[1],293.6648);
+assert.equal(media.music.orbit.pcm.frames,media.music.straight.pcm.frames);
+assert.equal(media.music.orbit.pcm.frames,48*48000);
+const heads = readHeads();
+assert.deepEqual(heads[1].heads[0][0],[[0,0],[6,8],[13,16],[22,24],[32,32]]);
+assert.deepEqual(heads[1].heads[1][0],[[0,0],[8,6],[16,13],[24,22],[32,32]]);
+assert.equal(heads[2].heads[0].length,2);
+assert.ok(JSON.parse(sample('orbit.score.json')).patterns.find(p=>p.id==='flight').notes.some(n=>n[0]===16&&n[2]===65));
+for (const [a,b] of [['orbit','straight'],['original','revised'],['east','west'],['chime-13','chime-12'],['chime-13','chime-16']]) {
   assert.notEqual(media.music[a].pcm.sha256,media.music[b].pcm.sha256,'Identical comparison exports');
   assert.notEqual(media.music[a].sha256,media.music[b].sha256,'Identical comparison previews');
 }
@@ -150,11 +176,12 @@ assert.ok(song.clips.some(c=>c.track==='chime'&&c.at===384));
 assert.ok(media.music.aurora.pcm.frames>seconds*48000);
 console.log(`Site OK: ${files.length} pages, ${references} internal links, ${sources} source links, ${songs.length} audio files.`);
 
-const waveIndex = process.argv.indexOf('--wav');
-if (waveIndex!==-1) {
+for (const [flag,name] of [['--wav','aurora'],['--orbit','orbit'],['--straight','straight'],['--swell','second-swell']]) {
+  const waveIndex = process.argv.indexOf(flag);
+  if (waveIndex===-1) continue;
   const wav = readFileSync(process.argv[waveIndex+1]);
-  assert.equal(hash(wav),media.music.aurora.pcm.sha256,'Release WAV differs from the preview source');
-  console.log('AURORA source matches the full release WAV.');
+  assert.equal(hash(wav),media.music[name].pcm.sha256,name+' WAV differs from the preview source');
+  console.log(name+' source matches the complete WAV.');
 }
 
 const index = process.argv.indexOf('--url');
@@ -173,7 +200,7 @@ if (index!==-1) {
     assert.match(response.headers.get('content-type'),/^audio\/(mpeg|mp3)/);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()),read(file).subarray(0,768));
   }
-  for (const file of ['aurora.score.json', ...choices.map(n=>'chime-'+n+'.score.json')]) {
+  for (const file of [...Object.keys(downloadable),'aurora.score.json', ...choices.map(n=>'chime-'+n+'.score.json')]) {
     const response = await fetch(new URL('assets/'+file,served));
     assert.equal(response.status,200);
     assert.equal(hash(Buffer.from(await response.arrayBuffer())),assetHash(file));

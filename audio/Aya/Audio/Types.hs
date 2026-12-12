@@ -24,10 +24,11 @@ sampleRate = 48000
 
 -- Existing ordinals are part of the flat audio plan. Append new instruments.
 data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble | Synth
-                | Choir | Bowed | Glass
+                | Choir | Bowed | Glass | Piano | Fracture
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
-data Parameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel | Expression
+-- Existing parameter ordinals are part of the flat audio plan.
+data Parameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel | Expression | Pedal | Bend
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
 data AudioPatch = AudioPatch
@@ -116,18 +117,25 @@ parameterRange parameter = case parameter of
   Drive -> (0,12)
   Vowel -> (0,1)
   Expression -> (0,1)
+  Pedal -> (0,1)
+  Bend -> (-12,12)
 
 supportsParameter :: Instrument -> Parameter -> Bool
 supportsParameter instrument parameter = case parameter of
   Gain -> True
   Pan -> True
   Cutoff -> True
-  WobbleRate -> instrument == Wobble || instrument == Synth
-  PmIndex -> instrument == Synth
-  Fold -> instrument == Synth
-  Drive -> instrument == Synth
-  Vowel -> instrument == Synth || instrument == Choir
+  WobbleRate -> instrument == Wobble || hasSynth
+  PmIndex -> hasSynth
+  Fold -> hasSynth
+  Drive -> hasSynth
+  Vowel -> hasSynth || instrument == Choir
   Expression -> instrument `elem` [Choir, Bowed, Glass]
+  Pedal -> instrument == Piano
+  Bend -> instrument `elem`
+    [Bass, Pad, Bell, Lead, Pluck, Wobble, Synth, Choir, Bowed, Glass, Piano, Fracture]
+  where
+    hasSynth = instrument == Synth || instrument == Fracture
 
 data Automation = Automation
   { automationParameter :: !Parameter

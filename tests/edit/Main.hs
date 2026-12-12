@@ -5,7 +5,7 @@ import Aya.Compile
 import Aya.Conductor (Conductor(..), TempoChange(..), emptyConductor)
 import qualified Aya.Edit as Edit
 import Aya.Project
-import Control.Monad (unless)
+import Control.Monad (foldM, unless)
 import Data.Aeson (Key, Value(..), decode, eitherDecode, encode, object, toJSON, (.=))
 import qualified Data.Aeson.KeyMap as Keys
 import qualified Data.ByteString.Lazy as BL
@@ -14,16 +14,16 @@ import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import System.Exit (exitFailure)
-import Test.QuickCheck (Args(..), Property, chooseInt, forAll, isSuccess, quickCheckWithResult, stdArgs, (===))
+import Test.QuickCheck (Args(..), Property, chooseInt, forAll, isSuccess, quickCheckWithResult, shuffle, stdArgs, (===))
 
 type Check = Either [DomainError] Bool
 
 main :: IO ()
 main = do
-  passed <- traverse run examples
-  laws <- quickCheckWithResult stdArgs {maxSuccess=200} propIsolatedRepeat
-  unless (and passed && isSuccess laws) exitFailure
-  putStrLn ("PASS " ++ show (length passed) ++ " scoped edit checks and 200 generated repeat edits")
+  passed <- traverse run (examples ++ mergeExamples)
+  laws <- traverse (quickCheckWithResult stdArgs {maxSuccess=200}) [propIsolatedRepeat, propMerge]
+  unless (and passed && all isSuccess laws) exitFailure
+  putStrLn ("PASS " ++ show (length passed) ++ " edit checks and 400 generated cases")
   where
     run (label,result) = do
       let ok = result == Right True
@@ -256,3 +256,105 @@ propIsolatedRepeat = forAll (chooseInt (0,2)) $ \repetition ->
               Just n -> resolvedStart n == first + 0.5 + shift && resolvedPitch n == 62.25
               _ -> False)
     in test === Right True
+
+batch :: [Value] -> Value
+batch proposals = object ["proposals" .= proposals]
+
+review :: Project -> Value -> [Value] -> Either [DomainError] Value
+review p s steps = snd <$> Edit.propose p (request s steps)
+
+propMerge :: Property
+propMerge = forAll (chooseInt (1,8)) $ \lift ->
+  forAll (shuffle [0 :: Int,1,2]) $ \order ->
+    let op ident = put "id" (String ident) $ put "semitones" (toJSON (fromIntegral lift / 8 :: Double)) liftNote
+        distant = json "{\"trackId\":\"echo\",\"start\":12,\"end\":16}"
+        edits = [(scope,[op "c/a/1"]),(scope,[op "c/b/1"]),(distant,[op "d/a/0"])]
+        changedIds = map Id ["c/a/1","c/b/1","d/a/0"]
+        outside = filter ((`notElem` changedIds) . resolvedNoteId) . notes
+        sequential c (s,steps) = draft (compiledProject c) s steps
+        test = do
+          original <- compileProject fixture
+          reports <- traverse (uncurry (review fixture)) edits
+          let rearranged = concatMap (\i -> take 1 (drop i reports)) order
+          combined@(candidate,report) <- Edit.merge fixture (batch reports)
+          permuted <- Edit.merge fixture (batch rearranged)
+          (_, earlier) <- Edit.merge fixture (batch (take 2 reports))
+          nested <- Edit.merge fixture (batch (earlier:drop 2 reports))
+          preview <- Edit.propose fixture report
+          applied <- Edit.apply fixture (json (encode report))
+          appliedRequest <- Edit.apply fixture (field "request" report)
+          expected <- foldM sequential original edits
+          pure (combined == permuted && combined == nested && combined == preview
+            && combined == applied && combined == appliedRequest && candidate == expected
+            && outside candidate == outside original && field "beforeCount" report == Number 4)
+    in test === Right True
+
+mergeExamples :: [(String,Check)]
+mergeExamples =
+  [ ("overlapping target notes name both proposals and the full occurrence ID",do
+      pitch <- review fixture single [liftNote]
+      delete <- review fixture scope [put "id" (String "c/a/1") rest]
+      pure $ case Edit.merge fixture (batch [pitch,delete]) of
+        Left [e] -> errorCode e == "merge-note-conflict" && errorPath e == "clips.c.edits.a/1"
+          && all (`Text.isInfixOf` errorMessage e) ["c/a/1","proposals[0]","proposals[1]"]
+        _ -> False)
+  , ("a stale, unsigned or visibly altered source cannot enter a merge",do
+      a <- review fixture single [liftNote]
+      b <- review fixture scope [put "id" (String "c/b/1") rest]
+      (candidate, report) <- Edit.merge fixture (batch [a,b])
+      pure (rejected "revision-conflict" (Edit.merge (compiledProject candidate) (batch [a,b]))
+        && rejected "missing-revision" (Edit.merge fixture (batch [request single [liftNote],b]))
+        && rejected "report-conflict" (Edit.merge fixture (batch [put "changes" (toJSON ([]::[Value])) a,b]))
+        && rejected "missing-revision" (Edit.apply fixture (batch [a,b]))
+        && rejected "report-conflict" (Edit.apply fixture (put "beforeCount" (Number 99) report))))
+  , ("a merged source carries its own checked report and leaf budget",do
+      a <- review fixture single [liftNote]
+      b <- review fixture scope [put "id" (String "c/b/1") rest]
+      (_,report) <- Edit.merge fixture (batch [a,b])
+      let altered = put "beforeCount" (Number 99) report
+      pure (rejected "report-conflict" (Edit.merge fixture (batch [altered,a]))
+        && rejected "merge-capacity" (Edit.merge fixture (batch (replicate 4 report)))))
+  , ("inserts on different clips keep their IDs, and a reserved local ID collides",do
+      let n = json "{\"op\":\"insert\",\"start\":5,\"duration\":0.5,\"pitch\":67,\"velocity\":0.5}"
+          s = json "{\"trackId\":\"echo\",\"start\":12,\"end\":16}"
+      a <- review fixture scope [n]
+      b <- review fixture s [put "start" (Number 13) n]
+      sameKey <- review fixture scope [put "start" (Number 6) n]
+      (candidate, _) <- Edit.merge fixture (batch [a,b])
+      pure (fmap resolvedStart (note "c/+0" candidate) == Just 5
+        && fmap resolvedStart (note "d/+0" candidate) == Just 13
+        && rejected "merge-note-conflict" (Edit.merge fixture (batch [a,sameKey]))))
+  , ("neighboring intervals combine at a single frame-linear guard point",mergeCurves)
+  , ("overlapping writes to one lane name both ranges",do
+      a <- curve fixture 1 4 2 (-0.4)
+      b <- curve fixture 3 6 5 0.4
+      pure $ case Edit.merge fixture (batch [a,b]) of
+        Left [e] -> errorPath e == "tracks.lead.automation.pan" && errorCode e == "merge-automation-conflict"
+          && all (`Text.isInfixOf` errorMessage e) ["proposals[0]","proposals[1]"]
+        _ -> False)
+  , ("distinct boundaries too close for different audio frames cannot merge",do
+      a <- curve fixture 1 3 2 (-0.4)
+      b <- curve fixture 3.000001 6 5 0.4
+      pure (rejected "merge-automation-conflict" (Edit.merge fixture (batch [a,b]))))
+  ]
+
+curve :: Project -> Beat -> Beat -> Beat -> Double -> Either [DomainError] Value
+curve project first end pos level = review project selection [operation]
+  where
+    selection = object ["trackId" .= String "lead", "parameter" .= Pan, "start" .= first, "end" .= end]
+    operation = object ["op" .= String "automation", "parameter" .= Pan, "points" .= [Point pos level]]
+
+mergeCurves :: Check
+mergeCurves = do
+  let setLane t = t {trackAutomation = [Automation Pan [Point 0 (-1),Point 10 1]]}
+      p = fixture {projectTracks = map setLane (projectTracks fixture)
+                  ,projectConductor = emptyConductor {conductorTempos=[TempoChange 4 60]}}
+  a <- curve p 2 4 3 (-0.1)
+  b <- curve p 4 6 5 0.3
+  third <- review p single [liftNote]
+  combined@(c, report) <- Edit.merge p (batch [a,b,third])
+  reversed <- Edit.merge p (batch [b,third,a])
+  applied <- Edit.apply p (json (encode report))
+  pure (combined == reversed && combined == applied && map trackAutomation (projectTracks (compiledProject c)) ==
+    [[Automation Pan [Point 0 (-1),Point 2 (-0.75),Point 3 (-0.1),Point 4 (-0.5),Point 5 0.3,Point 6 0,Point 10 1]]
+    ,[Automation Pan [Point 0 (-1),Point 10 1]]])

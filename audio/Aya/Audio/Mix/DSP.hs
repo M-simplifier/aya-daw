@@ -4,6 +4,7 @@
 module Aya.Audio.Mix.DSP
   ( stageBytes, stateBytes, ringBytes, writeStage, stageId, stageSpatial, checkStage
   , processStage, stereoAt, writeStereo, readStereo
+  , DelayLine(..), delayLines
   ) where
 
 import Aya.Audio.Mix.Graph
@@ -209,12 +210,33 @@ writeStage stage s = do
     Saturator drive wet -> tag saturationTag >> writeD p 0 (amplitude drive) >> writeD p 8 wet
     Limiter limit release -> tag limiterTag >> writeD p 0 (amplitude limit) >> writeD p 8 (timeStep release)
 
+-- Offline snapshots need only the readable suffix of each line of a
+-- fixed effect. Offsets and lengths are in Float cells relative to its
+-- own ring. Retain the complete six small allpass lines.
+data DelayLine = DelayLine
+  { lineStart :: !Int
+  , lineCapacity :: !Int
+  , lineHistory :: !Int
+  }
+
+delayLines :: Processor -> [DelayLine]
+delayLines (Delay echo) =
+  [DelayLine start 131072 (msFrames (echoMs echo)) | start <- [0,131072]]
+delayLines (Reverb room) =
+  [DelayLine (8192*i) 8192 n | (i,n) <- zip [0..] (roomLengths room)] ++
+  [DelayLine start 16384 (msFrames (roomPreDelayMs room)) | start <- [65536,81920]] ++
+  [DelayLine (98304+1024*i) 1024 1024 | i <- [0..5]]
+delayLines _ = []
+
+roomLengths :: Room -> [Int]
+roomLengths room = [2 * round (base * roomSize room / 2) + 1
+                   | base <- [606,852,1012,1212,1450,1662,1876,2080]]
+
 prepareRoom :: Ptr Word8 -> Room -> IO ()
 prepareRoom p room = do
   -- Nearest odd, distinct lengths in samples. Each row incurs the same
   -- low-frequency loss per second, even when the room size changes.
-  let lengths = [2 * round (base * roomSize room / 2) + 1
-                | base <- [606,852,1012,1212,1450,1662,1876,2080]]
+  let lengths = roomLengths room
       gains = [exp (log 0.001 * fromIntegral n / (sampleHz * roomDecay room)) | n <- lengths]
       injection = sqrt (1 - sum (map (\g -> g*g) gains) / 8)
   writeI p roomPredelayAt (msFrames (roomPreDelayMs room))

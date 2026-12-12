@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Aya for developers | From thirteen eighth notes to Haskell audio</title>
-  <meta name="description" content="Follow a three-note phrase through Aya’s Haskell compiler and audio engine. Build an editable score, check a proposed edit and turn game events into a playable arrangement.">
+  <title>Aya for developers | Two clocks for one score in Haskell</title>
+  <meta name="description" content="Set two pianos on separate clocks in Aya. Follow the Haskell code that moves notes and samples dynamics, synthesize waves and breath, and try the commands yourself.">
   <link rel="canonical" href="https://m-simplifier.github.io/aya-daw/en/developers/">
   <link rel="alternate" hreflang="ja" href="https://m-simplifier.github.io/aya-daw/developers/">
   <link rel="alternate" hreflang="en" href="https://m-simplifier.github.io/aya-daw/en/developers/">
   <link rel="alternate" hreflang="x-default" href="https://m-simplifier.github.io/aya-daw/developers/">
   <meta property="og:url" content="https://m-simplifier.github.io/aya-daw/en/developers/">
-  <meta property="og:title" content="Aya for developers | From thirteen eighth notes to Haskell audio">
+  <meta property="og:title" content="Aya for developers | Two clocks for one score in Haskell">
   <meta property="og:type" content="website">
-  <meta property="og:description" content="Follow a three-note phrase through Aya’s Haskell compiler and audio engine. Build an editable score, check a proposed edit and turn game events into a playable arrangement.">
+  <meta property="og:description" content="Set two pianos on separate clocks in Aya. Follow the Haskell code that moves notes and samples dynamics, synthesize waves and breath, and try the commands yourself.">
   <meta property="og:image" content="https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#11182d">
   <link rel="icon" href="../../assets/mark.svg">
   <link rel="stylesheet" href="../../style.css">
   <script defer src="../../main.js"></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.3.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.3.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.4.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
 </head>
 <body class="technical">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -37,20 +37,105 @@
 </header>
 <main id="main">
   <section class="cover tech-cover">
-    <div class="wrap">
-      <p class="tag">Aya <span>/</span> Developer guide <span>/</span> v0.3.0</p>
-      <h1>At which frame does<br>the second chime start?</h1>
-      <p class="lead">AURORA opens with a pattern 6.5 beats long. Its first note returns 2.6 seconds later, exactly 124,800 frames into a 48 kHz stereo stream. Follow the Haskell code that places that note and keeps it individually editable.</p>
-      <p class="hero-links"><a href="../../en/#listen">Play AURORA →</a><a href="https://github.com/M-simplifier/aya-daw">GitHub <span aria-hidden="true">↗</span></a></p>
+    <div class="wrap demonstration">
+      <div>
+      <p class="tag">Aya <span>/</span> Developer guide <span>/</span> v0.4.0</p>
+      <h1>One written F.<br>Two moments in time.</h1>
+      <p class="lead">In Two Clocks, One Star, the same written F sounds on the left at 14.5 seconds and on the right at about 17.33 seconds. At 24 seconds the pianists meet again. Here is how Aya does it in Haskell.</p>
+      <p class="hero-links"><a href="../../en/#listen">Compare the pianos →</a><a href="https://github.com/M-simplifier/aya-daw">GitHub <span aria-hidden="true">↗</span></a></p>
+      </div>
+      <div class="proof">
+    <svg viewBox="0 0 760 314" aria-hidden="true">
+      <g stroke="#ffffff38"><path d="M38 42V266"/><path d="M158 42V266"/><path d="M398 42V266"/><path d="M518 42V266"/><path d="M638 42V266"/><path d="M698 42V266"/></g>
+      <g color="#90e2f8"><text fill="currentColor" x="0" y="95">L</text><path d="M38 105.2H48.2M43.63 88.4H48.65M49.25 69.2H61.7M60.5 71.6H62.52M64.25 76.4H66.58M68 86.0H76.85M73.63 98.0H78.65M79.25 81.2H84.5M86.75 76.4H92M94.25 88.4H97.25M98 98.0H108.88M98 122.0H112.25M105.5 86.0H110.75M109.25 76.4H114.5M113 59.6H123.5M124.25 64.4H126.65M128 117.2H146.75M129.88 100.4H135.13M133.63 93.2H138.95M139.25 78.8H146.6M148.63 71.6H151.48M154.25 59.6H156.35" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M158 105.2H161.26M160.81 88.4H162.44M163.63 69.2H166.32M166.44 71.6H168.24M169.25 76.4H172.96M172.06 88.4H173.86M174.88 98.0H177.12M177.69 88.4H179.43M180.5 86.0H183.76M186.13 59.6H188.82M188.94 52.4H190.74M191.75 59.6H195.46M194.56 69.2H196.36M197.38 76.4H199.62M200.19 81.2H201.93M203 88.4H206.81M206.28 81.2H208.18M209.56 71.6H212.71M212.84 69.2H214.94M216.13 59.6H220.46M219.41 71.6H221.51M225.97 88.4H228M229.25 100.4H233.06M232.53 93.2H234.43M235.81 76.4H238.96M239.09 71.6H241.19M242.38 64.4H246.71M245.66 71.6H247.76M248.94 76.4H251.56M255.5 98.0H260.39M259.72 86.0H262.17M263.94 76.4H267.99M268.16 69.2H270.86M272.38 57.2H277.94M276.59 59.6H279.29M280.81 69.2H284.19M285.03 76.4H287.65M289.25 105.2H294.14M293.47 98.0H295.92M297.69 88.4H301.74M301.91 81.2H304.61M310.34 71.6H313.04M314.56 81.2H317.94M318.78 88.4H321.4M323 112.4H328.44M327.69 105.2H330.41M332.38 98.0H336.88M337.06 88.4H340.06M341.75 83.6H347.94M346.44 69.2H349.44M351.13 59.6H354.88M355.81 54.8H358.72M360.5 71.6H365.94M369.88 59.6H374.38M374.56 50.0H377.56M379.25 42.8H385.44M383.94 50.0H386.94M388.63 59.6H396.13" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M398 105.2H404.09M401.05 88.4H402.69M402.57 69.2H404.64M404.09 88.4H405.62M407.14 59.6H409.76M408.66 69.2H410.13M410.19 42.8H414.21M414.76 59.6H416.04M416.28 69.2H418.17M419.33 88.4H421.58M422.38 114.8H428.47M425.42 98.0H427.07M426.95 81.2H429.02M428.47 98.0H429.99M431.52 76.4H434.14M433.04 81.2H434.5M434.56 59.6H438.58M439.13 76.4H440.41M440.66 81.2H442.55M443.7 98.0H445.96M446.75 122.0H456.13M451.44 105.2H453.97M453.78 86.0H456.97M456.13 105.2H458.47M460.81 69.2H464.84M463.16 86.0H465.41M465.5 59.6H471.69M472.53 69.2H474.5M474.88 86.0H477.7M479.33 105.2H482.51M483.63 117.2H492.22M487.92 100.4H490.24M490.07 93.2H492.99M492.22 100.4H494.37M496.52 76.4H500.21M498.66 93.2H500.73M500.81 71.6H506.48M507.26 76.4H509.06M509.41 93.2H512.07M513.7 100.4H516.88M518 114.8H524.09M521.05 98.0H522.69M522.57 81.2H524.64M524.09 98.0H525.62M527.14 69.2H529.76M528.66 81.2H530.13M530.19 47.6H534.21M534.76 69.2H536.04M536.28 81.2H538.17M539.33 98.0H541.58M542.38 110.0H548.47M545.42 93.2H547.07M546.95 81.2H549.02M548.47 93.2H549.99M551.52 71.6H554.14M553.04 81.2H554.5M554.56 52.4H558.58M559.13 71.6H560.41M560.66 81.2H562.55M563.7 93.2H565.96M566.75 107.6H576.13M571.44 93.2H573.97M573.78 86.0H576.97M576.13 93.2H578.47M580.81 71.6H584.84M583.16 86.0H585.41M585.5 59.6H591.69M592.53 71.6H594.5M594.88 86.0H597.7M599.33 93.2H602.51M603.63 117.2H612.22M607.92 100.4H610.24M610.07 93.2H612.99M612.22 100.4H614.37M616.52 78.8H620.21M618.66 93.2H620.73M620.81 64.4H626.48" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M638 105.2H664.25M638 66.8H666.13M638 71.6H666.2M638 134.0H666.5M638 88.4H668M638 47.6H668M660.5 59.6H663.5M664.25 50.0H666.65M668 47.6H686.75" stroke="currentColor" stroke-width="4" opacity=".85"/><g fill="currentColor">
+            <path d="M255.5 98.0V31" stroke="currentColor" stroke-width="2"/>
+            <circle cx="255.5" cy="98.0" r="8" stroke="#101729" stroke-width="2"/>
+            <text x="255.5" y="23" text-anchor="middle">F · 14.50 s</text>
+          </g></g><g color="#ffbd77"><text fill="currentColor" x="0" y="226">R</text><path d="M38 236.2H48.2M43.63 219.4H48.65M49.25 200.2H61.7M60.5 202.6H62.52M64.25 207.4H66.58M68 217.0H76.85M73.63 229.0H78.65M79.25 212.2H84.5M86.75 207.4H92M94.25 219.4H97.25M98 229.0H108.88M98 253.0H112.25M105.5 217.0H110.75M109.25 207.4H114.5M113 190.6H123.5M124.25 195.4H126.65M128 248.2H146.75M129.88 231.4H135.13M133.63 224.2H138.95M139.25 209.8H146.6M148.63 202.6H151.48M154.25 190.6H156.35" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M158 236.2H163.8M163 219.4H165.9M168 200.2H172.8M173 202.6H176.2M178 207.4H184.6M183 219.4H186.2M188 229.0H192M193 219.4H196.1M198 217.0H203.8M208 190.6H212.8M213 183.4H216.2M218 190.6H223.66M222.29 200.2H225.03M226.57 207.4H230M230.86 212.2H233.51M235.14 219.4H240.11M239.43 212.2H241.91M243.71 202.6H247.83M248 200.2H250.74M252.29 190.6H257.94M256.57 202.6H259.31M265.14 219.4H267.8M269.43 231.4H274.4M273.71 224.2H276.2M278 207.4H281.2M281.33 202.6H283.47M284.67 195.4H289.07M288 202.6H290.13M291.33 207.4H294M298 229.0H301.87M301.33 217.0H303.27M304.67 207.4H307.87M308 200.2H310.13M311.33 188.2H315.73M314.67 190.6H316.8M318 200.2H320.67M321.33 207.4H323.4M324.67 236.2H328.53M328 229.0H329.93M331.33 219.4H334.53M334.67 212.2H336.8M341 202.6H342.92M344 212.2H346.4M347 219.4H348.86M350 243.4H353.48M353 236.2H354.74M356 229.0H358.88M359 219.4H360.92M362 214.6H365.96M365 200.2H366.92M368 190.6H370.4M371 185.8H372.86M374 202.6H377.48M380 190.6H382.88M383 181.0H384.92M386 173.8H389.96M389 181.0H390.92M392 190.6H396.8" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M398 236.2H407.23M402.62 219.4H405.11M404.92 200.2H408.06M407.23 219.4H409.54M411.85 190.6H415.82M414.15 200.2H416.37M416.46 173.8H422.55M423.38 190.6H425.32M425.69 200.2H428.55M430.31 219.4H433.72M434.92 245.8H444.15M439.54 229.0H442.03M441.85 212.2H444.98M444.15 229.0H446.46M448.77 207.4H452.74M451.08 212.2H453.29M453.38 190.6H458.96M459.5 207.4H460.76M461 212.2H462.86M464 229.0H466.22M467 253.0H473M470 236.2H471.62M471.5 217.0H473.54M473 236.2H474.5M476 200.2H478.58M477.5 217.0H478.94M479 190.6H483.05M483.64 200.2H485.01M485.27 217.0H487.3M488.55 236.2H490.97M491.82 248.2H498.36M495.09 231.4H496.86M496.73 224.2H498.95M498.36 231.4H500M501.64 207.4H504.45M503.27 224.2H504.84M504.91 202.6H509.23M509.82 207.4H511.19M511.45 224.2H513.48M514.73 231.4H517.15M518 245.8H527.23M522.62 229.0H525.11M524.92 212.2H528.06M527.23 229.0H529.54M531.85 200.2H535.82M534.15 212.2H536.37M536.46 178.6H542.55M543.38 200.2H545.32M545.69 212.2H548.55M550.31 229.0H553.72M554.92 241.0H564.15M559.54 224.2H562.03M561.85 212.2H564.98M564.15 224.2H566.46M568.77 202.6H572.74M571.08 212.2H573.29M573.38 183.4H578.96M579.5 202.6H580.76M581 212.2H582.86M584 224.2H586.22M587 238.6H593M590 224.2H591.62M591.5 217.0H593.54M593 224.2H594.5M596 202.6H598.58M597.5 217.0H598.94M599 190.6H603.05M603.64 202.6H605.01M605.27 217.0H607.3M608.55 224.2H610.97M611.82 248.2H618.36M615.09 231.4H616.86M616.73 224.2H618.95M618.36 231.4H620M621.64 209.8H624.45M623.27 224.2H624.84M624.91 195.4H629.23" stroke="currentColor" stroke-width="4" opacity=".85"/><path d="M638 236.2H664.25M638 197.8H666.13M638 202.6H666.2M638 265.0H666.5M638 219.4H668M638 178.6H668M660.5 190.6H663.5M664.25 181.0H666.65M668 178.6H686.75" stroke="currentColor" stroke-width="4" opacity=".85"/><g fill="currentColor">
+            <path d="M298 229.0V277" stroke="currentColor" stroke-width="2"/>
+            <circle cx="298" cy="229.0" r="8" stroke="#101729" stroke-width="2"/>
+            <text x="298" y="300" text-anchor="middle">F · 17.33 s</text>
+          </g></g>
+      <path class="needle" d="M38 40V267" stroke="#ecffb8" stroke-width="2.5"/>
+    </svg>
+
+  <div class="player" data-player>
+    <audio preload="none" controls src="../../assets/orbit.mp3" aria-label="Two Clocks, One Star"></audio>
+    <div class="transport" hidden>
+      <button type="button" class="toggle" data-title="Two Clocks, One Star" aria-label="Play · Two Clocks, One Star"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path class="start" d="M6 3v18l15-9Z"/><path class="pause" d="M5 4h5v16H5ZM14 4h5v16h-5Z"/></svg></button>
+      <div class="timeline">
+        <div class="track-title"><strong>Two Clocks, One Star</strong><span class="clock">0:00</span></div>
+        <input type="range" min="0" max="100" value="0" step=".1" disabled aria-label="Position · Two Clocks, One Star">
+      </div>
+    </div>
+    <p class="warning" role="status" hidden>Playback failed. <a href="../../assets/orbit.mp3" download>Download MP3</a></p>
+  </div>
+    <div class="cue" hidden>
+      <button type="button" data-jump="13.8"><span>0:13.8</span> Before the first F</button>
+      <button type="button" data-jump="22"><span>0:22</span> Before they meet</button>
+    </div>
+  </div>
     </div>
   </section>
   <nav class="chapters wrap" aria-label="Chapters">
-    <a href="#math"><span>01</span> Rhythm</a><a href="#build"><span>02</span> Scores</a><a href="#clock"><span>03</span> Time &amp; audio</a><a href="#edit"><span>04</span> Edits</a><a href="#events"><span>05</span> Events</a>
+    <a href="#weave"><span>01</span> Two clocks</a><a href="#field"><span>02</span> Field</a><a href="#math"><span>03</span> Rhythm</a><a href="#build"><span>04</span> Scores</a><a href="#clock"><span>05</span> Time &amp; audio</a><a href="#edit"><span>06</span> Edits</a><a href="#events"><span>07</span> Events</a>
   </nav>
 
+  <article class="wrap chapter" id="weave">
+    <div><p class="tag">01 <span>/</span> Two clocks</p><h2>Two readings of<br>the same score.</h2></div>
+    <div class="prose">
+      <p>Open PowerShell in the extracted Windows folder. Build a project where the two pianists play together. Then give each player a clock and a touch curve with <code>weave</code> and save the result as a separate project.</p>
+      <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>Copy</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe build examples/orbit.score.json straight.aya
+.\aya-score.exe weave straight.aya examples/orbit.weave.json orbit.aya
+.\aya-score.exe render orbit.aya orbit.wav</code></pre>
+  </figure>
+      <p>Consider the 32-beat passage starting eight seconds in. Count from zero at the start of this passage. The point <code>[16, 13]</code> maps written beat 16 to performed beat 13. Between points the clock follows a straight line.</p>
+      <figure class="calculation">
+        <table>
+          <tbody>
+            <tr><th scope="row">Written</th><td>0</td><td>8</td><td>16</td><td>24</td><td>32</td></tr>
+            <tr><th scope="row">Left</th><td>0</td><td>6</td><td>13</td><td>22</td><td>32</td></tr>
+            <tr><th scope="row">Right</th><td>0</td><td>10 ²⁄₇</td><td>18 ²⁄₃</td><td>25 ³⁄₅</td><td>32</td></tr>
+          </tbody>
+        </table>
+        <figcaption>When each player reaches a written beat. One beat lasts half a second.</figcaption>
+      </figure>
+      <p>The right piano uses the inverse clock. To find the right piano’s F, ask which written beat the left clock sends to 16. The value 16 is one third of the way from 13 to 22, so the answer is one third of the way from 16 to 24.</p>
+      <p class="formula">L　8 + 13 ÷ 2 = 14.5 s<br>R　8 + (16 + 8 ÷ 3) ÷ 2 ≈ 17.33 s</p>
+      <p>Both clocks fix the endpoints. The pianists meet after 32 beats, 24 seconds into the recording. In the next passage Aya composes two clocks, with a reunion every 16 beats. To undo a composition, undo the last clock first.</p>
+      <figure class="listing">
+    <figcaption><a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Time.hs">src/Aya/Time.hs <span aria-hidden="true">↗</span></a></figcaption>
+    <pre tabindex="0"><code>inverse :: Clock a b -&gt; Clock b a
+inverse (Clock f g) = Clock g f
+
+pull :: Clock a b -&gt; Signal b v -&gt; Signal a v
+pull clock (Signal f) = Signal (f . advance clock)</code></pre>
+  </figure>
+      <p>The function <code>advance</code> moves a note into performance time. To read the performer’s dynamics at that instant, <code>pull</code> brings the touch curve back to score time. For the F on the left, the curve is sampled at performed beat 13.</p>
+      <p>The dials on the front page answer the reverse question. At this playback time, which beat is each pianist reading? For a foundation in treating a changing value as a function of time, see <a href="https://conal.net/papers/icfp97/">Functional Reactive Animation</a>.</p>
+      <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/time.md">Change a clock <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Weave.hs">Weave.hs <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/tests/clocks/Main.hs">Test the laws <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/orbit.score.json">orbit.score.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/orbit.weave.json">orbit.weave.json <span aria-hidden="true">↗</span></a></p>
+    </div>
+  </article>
+  <div class="band">
+    <article class="wrap chapter" id="field">
+      <div><p class="tag">02 <span>/</span> Field</p><h2>Isolate the breath<br>inside a wave.</h2></div>
+      <div class="prose">
+        <p>Second Swell is a twelve-second synthesized scene. Render its score twice. Add <code>breath</code> to the second command to hear just the breath layered into the water.</p>
+        <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>Copy</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe field render examples/field/second-swell.json swell.wav
+.\aya-score.exe field render examples/field/second-swell.json air.wav breath</code></pre>
+  </figure>
+        <p>The gesture called <code>air</code> starts at 5.42 seconds. At 6.18 seconds <code>reed</code> joins it. The resonance rises from 290.2 Hz to 293.6648 Hz, leaving a D as the breath fades.</p>
+        <p class="sources"><a href="../../en/#swell">Hear Second Swell →</a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/field.md">Field <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Field.hs">Field.hs <span aria-hidden="true">↗</span></a></p>
+      </div>
+    </article>
+  </div>
   <section class="wrap experiment" id="math">
     <div class="note">
-      <p class="tag">01 <span>/</span> Rhythm</p>
+      <p class="tag">03 <span>/</span> Rhythm</p>
       <h2>Why does thirteen<br>reach every beat?</h2>
       <p>Number the eight eighth notes in a 4/4 bar from zero. Add thirteen to the current position, then take the remainder after dividing by eight.</p>
       <p class="formula">0 → 5 → 2 → 7 → 4 → 1 → 6 → 3 → 0</p>
@@ -133,7 +218,7 @@
 
   <div class="band">
     <article class="wrap chapter" id="build">
-      <div><p class="tag">02 <span>/</span> Scores</p><h2>Play a JSON score.</h2></div>
+      <div><p class="tag">04 <span>/</span> Scores</p><h2>Play a JSON score.</h2></div>
       <div class="prose">
         <p>Download the <a download href="../../assets/chime-13.score.json">chime-13.score.json</a> study score into the extracted Windows folder, then open PowerShell there.</p>
         <figure class="listing">
@@ -149,13 +234,15 @@
     <pre tabindex="0"><code>frequencyFor :: Tuning -&gt; Double -&gt; Double
 frequencyFor tuning pitch = tuningReferenceHz tuning * 2 ** ((pitch - 69) / 12)</code></pre>
   </figure>
+        <p>To change pitch while a note is ringing, draw a track’s <code>bend</code> in semitones. At 5.6 seconds in  <a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/growl.score.json">Jawbreaker <span aria-hidden="true">↗</span></a> the last F slides down an octave on the Fracture bass.</p>
+        <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/bend.md">Bend <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/fracture.md">Fracture <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/audio/Aya/Audio/Piano.hs">Piano.hs <span aria-hidden="true">↗</span></a></p>
         <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/score-cli.md">Score format <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/score/Score.hs">score/Score.hs <span aria-hidden="true">↗</span></a> <a href="../../assets/aurora.score.json" download>AURORA · JSON ↓</a></p>
       </div>
     </article>
   </div>
 
   <article class="wrap chapter" id="clock">
-    <div><p class="tag">03 <span>/</span> Time &amp; audio</p><h2>Keep the beat.<br>Round at the end.</h2></div>
+    <div><p class="tag">05 <span>/</span> Time &amp; audio</p><h2>Keep the beat.<br>Round at the end.</h2></div>
     <div class="prose">
       <p>At 150 BPM, each beat lasts 0.4 seconds. Counting from frame zero gives <code>6.5 × 0.4 × 48,000 = 124,800</code> for the second chime. One frame holds a pair of stereo samples.</p>
       <p>The pure function <code>compileProject</code> repeats patterns to fill clips, giving each occurrence a place in the song. It also builds a timeline from tempo changes and any sync points that tie beats to times in a film.</p>
@@ -180,7 +267,7 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
 
   <div class="band">
     <article class="wrap chapter" id="edit">
-      <div><p class="tag">04 <span>/</span> Edits</p><h2>Propose a change<br>to one note.</h2></div>
+      <div><p class="tag">06 <span>/</span> Edits</p><h2>Propose a change<br>to one note.</h2></div>
       <div class="prose">
         <p>Listen around six seconds into Four Answers. Only the last note of the third repeat moves up 25 cents. It comes in a little later, shorter and softer. The bell in bar four keeps playing the original pattern.</p>
         <div class="pair">
@@ -222,6 +309,17 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
     <figcaption>PowerShell<button type="button" class="copy" hidden>Copy</button></figcaption>
     <pre tabindex="0"><code>.\aya-score.exe apply original.aya proposal.json revised.aya</code></pre>
   </figure>
+        <h3>Combine two edits</h3>
+        <p>One player changes the G in the third repeat. Another softens the bell in bar four. Put both proposals in a <code>proposals</code> array and run <code>merge</code>. If the edits touch the same note, Aya stops and names that note.</p>
+        <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/edit.md">Merge two proposals <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Edit/Merge.hs">Merge.hs <span aria-hidden="true">↗</span></a></p>
+        <h3>Hear a cue in context</h3>
+        <p>For a different example, take a score written to picture. Give <code>audition</code> three ranges and it writes three WAV files in that order. The first spans half a beat on each side of Reflection. You can still hear the decay of earlier notes.</p>
+        <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>Copy</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe build examples/conductor-picture.score.json iris.aya
+.\aya-score.exe audition iris.aya examples/audition.json iris-listening</code></pre>
+  </figure>
+        <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/audition.md">Specify a range <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/audition.json">audition.json <span aria-hidden="true">↗</span></a></p>
         <p>An MCP client can work on the same passage. Start <code>aya-score mcp</code> with a project and a workspace, then ask for a before-and-after WAV preview that includes the notes around the edit.</p>
         <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/edit-repeat.json">examples/edit-repeat.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Edit.hs">Edit.hs <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/edit.md">Scope and operations <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/mcp.md">MCP <span aria-hidden="true">↗</span></a></p>
       </div>
@@ -229,7 +327,7 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
   </div>
 
   <article class="wrap chapter" id="events">
-    <div><p class="tag">05 <span>/</span> Events</p><h2>Let a game write<br>the rhythm.</h2></div>
+    <div><p class="tag">07 <span>/</span> Events</p><h2>Let a game write<br>the rhythm.</h2></div>
     <div class="prose">
       <p>Start with a project, a set of rules and a log of events. With <code>recall</code>, an instrument can echo the time between past events later in the piece.</p>
       <figure class="listing">

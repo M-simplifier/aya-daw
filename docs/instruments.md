@@ -1,4 +1,99 @@
-# Play the choir, strings and glass
+# Play the piano, choir, strings and glass
+
+For a bass with a moving vowel and an independent sub, see
+[Fracture](fracture.md).
+
+## Piano touch and pedal
+
+Choose **ピアノ** and the **コンサート** preset. In **試奏**, play the same
+note at 0.26, 0.60 and 0.92 velocity. Listen for the hammer becoming
+brighter and the short metallic ring just after the strike. Try **夜のフェルト**
+for a softer edge or **フロント** for a more exposed attack. Velocity belongs
+to each note, so the top of a chord can sing over a quieter left hand.
+
+Aya's piano has a soft, felt-like attack. On an exposed low or middle key
+the sound can also resemble a plucked nylon string. In a chord that clear
+edge helps separate the fingers while the other strings keep ringing.
+
+Save the following as `catch.score.json`. The same six notes come back
+three times. In the first bar the fingers let go and the dampers fall.
+In the second bar the half pedal lets the notes overlap. The last time,
+listen for the low A under the high G, then for the sound to clear when
+the pedal comes up at beat 11.
+
+```json
+{
+  "version": 1, "id": "catch", "title": "Catch", "tempo": 75,
+  "bars": 4, "beatsPerBar": 4, "masterGain": 1,
+  "tracks": [{
+    "id": "keys", "name": "Keys", "instrument": "piano", "gain": 0.85, "pan": 0,
+    "patch": {
+      "tone": 0.54, "attack": 0.001, "release": 3.6,
+      "cutoff": 15500, "resonance": 0.05, "delaySend": 0
+    },
+    "automation": [{
+      "parameter": "pedal",
+      "points": [[0,0],[4,0],[4.12,0.5],[7.8,0.5],[8,0],[8.12,1],[10.8,1],[11,0]]
+    }]
+  }],
+  "patterns": [{
+    "id": "turn", "length": 4,
+    "notes": [[0,0.36,45,0.4],[0.25,0.4,52,0.46],[0.5,0.4,59,0.5],
+              [0.75,0.43,60,0.59],[1,0.6,67,0.74],[1.75,0.52,64,0.56]]
+  }],
+  "clips": [
+    {"track":"keys","pattern":"turn","at":0},
+    {"track":"keys","pattern":"turn","at":4},
+    {"track":"keys","pattern":"turn","at":8}
+  ]
+}
+```
+
+```powershell
+.\aya-score.exe build catch.score.json Catch.aya
+.\aya-score.exe render Catch.aya Catch.wav
+```
+
+Write note lengths as the time the fingers hold the keys. A `pedal`
+lane belongs to one piano track. Each pair gives an absolute beat and
+a depth from 0 (up, the default) to 1 (fully down). Try moving the last
+two points closer to the last note. You can catch a fading chord by
+pressing the pedal again. Energy already lost to the dampers stays lost.
+At the top of the keyboard, from about G6, the keys ring freely.
+
+`patch.release` sets the maximum tail in seconds after key-up, even with
+the pedal down. This limit keeps a repeated figure from accumulating
+voices indefinitely. A long pedal on fast chords can use much of the
+256-voice arrangement budget. Shorten the release for those passages.
+Use a mixer send for the room if the end of a phrase needs more space.
+
+### Inside the sound
+
+[Aya.Audio.Piano](../audio/Aya/Audio/Piano.hs) computes a fresh strike
+from the frequency, velocity and tone. Its model uses a damped mode for
+each partial. For a played frequency `f`, partial number `n` and stiffness
+`B`, the centre frequency is
+
+```text
+f * n * sqrt ((1 + B*n*n) / (1 + B))
+```
+
+The first mode stays at the requested pitch, including fractional pitches.
+The upper modes spread out. On the lowest keys the third can be stronger
+than the first. The register curves draw on the spectra in
+[Fletcher, Blackham and Stratton, tables II–VII](https://physics.byu.edu/download/publication/1504#page=8).
+The voicing, detuning and decay constants are choices for Aya.
+
+Up to 38 direct modes give the attack. Two slightly mistuned groups of up
+to six lower modes rise at different rates and keep beating as the direct
+sound fades. Another six modes give a sympathetic tail whose level follows
+the pedal. Short resonances colour the key, hammer and damper noise.
+These groups are local to each note. The model approximates interactions
+between strings without simulating vibrations in every idle key.
+Compare [Weinreich's account of the two decay rates](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html)
+and [Lehtonen and colleagues' partial-pedal recordings](https://research.spa.aalto.fi/publications/papers/jasael-part-pedaling/).
+
+## Choir, strings and glass
 
 In [Three Breaths](../examples/three-breaths.score.json), the glass plays
 A–B–F–E–D alone. At 2.5 seconds a bowed section answers two octaves lower.
@@ -21,7 +116,7 @@ includes a small experiment. Hold the high glass notes and look at the
 metallic edge without another note. Flatten the three nearby points to
 hear the sustained pitch on its own.
 
-## Write a gesture
+### Write a gesture
 
 | Instrument | Try these pitches first | Presets in the editor | What to listen for |
 | --- | --- | --- | --- |
@@ -65,7 +160,7 @@ affect all simultaneous notes on that track. Split lines onto separate tracks
 for independent mouths or bows. Use note velocity for each note's emphasis
 and `patch.tone` for overall brightness.
 
-## How the instruments make sound
+### How the instruments make sound
 
 [Aya.Audio.Voices](../audio/Aya/Audio/Voices.hs) runs in the same Haskell
 kernel during playback and export. At 48 kHz the control targets feed two
@@ -122,6 +217,9 @@ They reopen the exported 24-bit stereo WAV, compare the implicit and explicit
 pressure settings, and check a sub-Hz pitch edit, both pitch limits,
 a held-note crescendo, the vowel's shift of
 spectral energy, the bow's gain-matched change in brightness and the decay of
-a free glass mode. These checks describe the specified phrases. They cannot
+a free glass mode. For piano the tests compare gain-normalized spectra at
+two velocities, check the key's pitch after release and compare full,
+partial and lifted pedal, including two attempts to catch a fading note.
+These checks describe the specified phrases. They cannot
 measure vocal intelligibility, listener preference or a device's deadline
 margin.

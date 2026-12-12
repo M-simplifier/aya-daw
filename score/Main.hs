@@ -1,6 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Main (main) where
 
+import qualified Audition
+import qualified FieldCommand
+import qualified Aya.Weave as Weave
 import qualified Aya.Audio as Audio
 import qualified Aya.Analysis as Analysis
 import Aya.Compile (Compilation, compiledProject, compiledResolved, compiledTimeline, compiledBusIds, resolvedNotes)
@@ -66,7 +69,14 @@ main = do
     ["contour", input] -> run (contour input)
     ["query", input, scope] -> run (query input scope)
     ["propose", input, request] -> run (propose input request)
-    ["apply", input, request, out] -> run (apply input request out)
+    ["merge", input, request] -> run (snd <$> editWith Edit.merge input request)
+    ["apply", input, request, out] -> run (writeEdit Edit.apply input request out)
+    ["weave", input, request, out] -> run (writeEdit Weave.weave input request out)
+    ["audition", input, request, out] -> run $ do
+      settings <- readJSON "audition" mebibyte request
+      prepared <- loadProject input
+      ExceptT (Audition.audition out prepared settings)
+    "field":args -> FieldCommand.run args
     ["preview", input, request, settings, out] -> run (preview input request settings out)
     ["perform", input, rules, events, out] -> run (perform input rules events out)
     ["export", input, settings, out] -> run (loadProject input >>= export settings out)
@@ -91,12 +101,17 @@ usage = unlines
   , "  aya-score contour INPUT.json              Choose a melody from per-note pitch candidates"
   , ""
   , "  aya-score capabilities                    List tools and units as JSON"
-  , "  aya-score schema score|mixer|conductor|edit|perform|export|master"
+  , "  aya-score schema score|mixer|conductor|edit|perform|export|master|audition|weave"
   , "  aya-score mixer PROJECT.aya [MIXER.json OUT.aya]"
   , "  aya-score conductor PROJECT.aya [CONDUCTOR.json OUT.aya]"
   , "  aya-score query PROJECT.aya SCOPE.json"
   , "  aya-score propose PROJECT.aya EDIT.json"
   , "  aya-score preview PROJECT.aya EDIT.json EXPORT.json NEW_DIR"
+  , "  aya-score merge PROJECT.aya MERGE.json"
+  , "  aya-score weave PROJECT.aya PARTS.json OUT.aya"
+  , "  aya-score audition PROJECT.aya REQUEST.json NEW_DIR"
+  , "  aya-score field render INPUT.json OUTPUT.wav [GROUP]"
+  , "  aya-score field help"
   , "  aya-score apply PROJECT.aya PROPOSAL.json OUT.aya"
   , "  aya-score perform BASE.aya RULES.json EVENTS.json OUT.aya"
   , "  aya-score export PROJECT.aya EXPORT.json NEW_DIR"
@@ -111,6 +126,7 @@ usage = unlines
 schemas :: [(String,Value)]
 schemas =
   [ ("score",scoreSchema), ("edit",Edit.editSchema), ("perform",Performance.performSchema)
+  , ("weave", Weave.weaveSchema), ("audition", Audition.auditionSchema)
   , ("mixer", Mix.mixerSchema), ("conductor", Clock.conductorSchema)
   , ("export",Export.exportSchema), ("master",Analysis.masterRequestSchema) ]
 
@@ -200,10 +216,11 @@ editWith edit input path = do
 propose :: FilePath -> FilePath -> CommandIO Value
 propose input path = snd <$> editWith Edit.propose input path
 
-apply :: FilePath -> FilePath -> FilePath -> CommandIO Value
-apply input path output = do
+writeEdit :: (Project -> Value -> Either [DomainError] (Compilation, Value))
+          -> FilePath -> FilePath -> FilePath -> CommandIO Value
+writeEdit transform input path output = do
   ensureDistinct output [input,path]
-  ((compilation,plan),report) <- editWith Edit.apply input path
+  ((compilation,plan),report) <- editWith transform input path
   saveProject output compilation
   pure (object ["summary" .= projectSummary output compilation plan, "report" .= report])
 
@@ -252,7 +269,7 @@ projectSummary :: FilePath -> Compilation -> Audio.AudioPlan -> Value
 projectSummary path compilation plan = object
   [ "file" .= path, "id" .= projectId project, "title" .= projectName project
   , "tempo" .= projectTempo project, "beatsPerBar" .= meter
-  , "bars" .= (lengthBeats / fromIntegral meter), "lengthBeats" .= lengthBeats
+  , "bars" .= (beats lengthBeats / fromIntegral meter), "lengthBeats" .= lengthBeats
   , "duration" .= (fromIntegral (Audio.planLengthFrames plan) / fromIntegral Audio.sampleRate :: Double)
   , "tracks" .= length tracks, "patterns" .= length patterns
   , "clips" .= length (projectClips project), "assets" .= length (projectAssets project)
@@ -272,7 +289,7 @@ projectSummary path compilation plan = object
     project = compiledProject compilation
     timeline = compiledTimeline compilation
     meter = projectBeatsPerBar project
-    lengthBeats = beats (projectLengthBeats project)
+    lengthBeats = projectLengthBeats project
     tracks = projectTracks project
     patterns = projectPatterns project
     trackDetails track = object

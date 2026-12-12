@@ -17,7 +17,11 @@ In [the tower score](../examples/edit-repeat.score.json), several appearances of
 
 ## Which time is exact?
 
-A cue at 1.2 s maps to frame 57,600 at 48 kHz. The first nonzero sample may arrive later when the envelope starts at zero. A video frame in a browser has a presentation time of its own. Use the [picture test](film.md) for those offsets and the [conductor example](conductor.md) for exact frame placement. The wire formats also matter. A decimal project field cannot represent every rational number, and MIDI rounds to ticks and integer microseconds.
+A cue at 1.2 s maps to frame 57,600 at 48 kHz. The first nonzero sample may arrive later when the envelope starts at zero. A video frame in a browser has a presentation time of its own. Use the [picture test](film.md) for those offsets and the [conductor example](conductor.md) for exact frame placement. The wire formats also matter. [Beat fields](exact-beats.md) accept rational strings as well as numbers. MIDI rounds to ticks and integer microseconds.
+
+[Clock](../src/Aya/Time.hs) maps positions between two named axes. Composition pulls the second map’s breakpoints back into the first domain. A note travels forward through both boundaries. A varying touch can be sampled at its arrival by pulling the signal back along that same map. [Weave](time.md) applies this operation to selected placements. The conductor composes the tempo and picture clocks for the entire piece.
+
+A reverb tail also depends on the path to that position. [Offline auditions](audition.md) restore [DSP checkpoints](rewind.md) and replay the missing history to the requested frame. Live transport keeps its reset and chase behaviour.
 
 The audio package has no JSON dependency. The native worker receives a flat plan, checks it and acknowledges a generation. Windows supplies the clock and audio buffers. State for compatible notes and named effects can survive a plan replacement. A seek reconstructs a different history from a full-prefix offline render. [Playback contract](audio-contract.md) · [Measurements and reproduction](render-engine.md).
 
@@ -27,7 +31,7 @@ Consider a compressor on a pad that listens to a lead. Muting the lead to render
 
 When a game adds one group at a time, there is another option. Let `F(S)` be the rendered mix with active tracks `S`, including effects, history and any loop fold. For nested sets `S₀ ⊂ S₁ ⊂ S₂`, print `F(S₀)`, `F(S₁) − F(S₀)` and `F(S₂) − F(S₁)`. A game can reconstruct each state by summing the first one, two or three files at unity gain in sync. The shared compressor can react to the singer even if the game only adds audio buffers. The cancellation works for the authored order, up to floating-point rounding.
 
-Run `aya-score export song.aya examples/aurora-layers.json stages` on the AURORA project. Play `base.wav` and an ordered prefix of the `layer-*.wav` files. Keep `master.wav` as a reference. A transition interpolates between rendered states. An arbitrary subset or a different performance history needs its own render. [The CLI check](https://github.com/M-simplifier/aya-daw/blob/v0.3.0/tests/export/layers.mjs) rebuilds three mute states independently.
+Run `aya-score export song.aya examples/aurora-layers.json stages` on the AURORA project. Play `base.wav` and an ordered prefix of the `layer-*.wav` files. Keep `master.wav` as a reference. A transition interpolates between rendered states. An arbitrary subset or a different performance history needs its own render. [The CLI check](https://github.com/M-simplifier/aya-daw/blob/v0.4.0/tests/export/layers.mjs) rebuilds three mute states independently.
 
 ## Where to extend Aya
 

@@ -2,6 +2,7 @@
 module Main (main) where
 
 import Aya.Audio
+import qualified Rewind
 import Control.Concurrent (threadDelay)
 import Control.Exception (finally)
 import Control.Exception (evaluate)
@@ -21,8 +22,14 @@ main = do
     ["--device"] -> deviceTest
     ["--device-reference",directory] -> runAudioDeviceTest directory >>= either (die . show) Text.putStrLn
     ["--stress"] -> stressTest
-    ["--selftest",directory] -> runAudioSelfTest directory >>= either (die . show) Text.putStrLn
-    _ -> runAudioSelfTest ".work/audio-tests" >>= either (die . show) Text.putStrLn
+    ["--rewind"] -> Rewind.checks
+    ["--rewind-bench"] -> Rewind.benchmark
+    ["--selftest",directory] -> selfTest directory
+    _ -> selfTest ".work/audio-tests"
+  where
+    selfTest directory = do
+      runAudioSelfTest directory >>= either (die . show) Text.putStrLn
+      Rewind.checks
 
 deviceTest :: IO ()
 deviceTest = do

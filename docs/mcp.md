@@ -23,7 +23,11 @@ Codex を開き、`/mcp` で `aya-take` のツールが使えることを確認�
 3. `aya_preview` に返ってきた `proposalId` と、たとえば `"range":{"unit":"beats","start":8,"end":10}` を渡します。`takes` に `before/master.wav` と `after/master.wav` の場所が返ります。両方に同じ区間の伴奏が入ります。音声コンテンツを扱える MCP クライアントでは、短い区間に `"inlineAudio":true` を付けると、その場で WAV を受け取れます。
 4. 案を採るときは `aya_apply` に `proposalId` を渡します。`aya_save` で作業フォルダーに `project.aya` のコピーを作れます。採らない案は `aya_discard` で候補から外せます。
 
-複数の案を同じ曲から作り、`aya_query` と `aya_preview` に各 `proposalId` を渡して比較できます。一案を適用すると、他の案も新しい譜面を起点に作り直す必要があります。
+## 二人の案を一つにして聴く
+
+ベルの音高を変える案と、別の音を短くする案を、同じセッションで `aya_propose` します。`aya_merge` に `{"proposalIds":["proposal-1","proposal-2"]}` を渡すと、両方の変更を入れた新しい `proposalId` が返ります。`aya_preview` で合成前後を比べ、よければ `aya_apply` で採用します。
+
+合成が成功すると、指定した ID が一つの新しい候補に置き換わります。その時点の `sessionRevision` は同じです。二案が同じ音符を変えた場合や同じレーンの編集範囲が重なる場合は、エラーに対象と案の位置が出ます。位置は送った `proposalIds` の先頭を0と数えます。候補はそのまま `aya_preview` や `aya_discard` に渡せます。`aya_apply` で譜面の版が進んだあとは、新しい譜面を起点に残りの案を作り直します。 [譜面編集の合成規則](edit.md#弦とベルの提案を一緒に聴く)
 
 ## ツール
 
@@ -33,6 +37,7 @@ Codex を開き、`/mcp` で `aya-take` のツールが使えることを確認�
 | `aya_schema` | `kind` が `edit`、`export`、`performance` のいずれか。要求の構造と例を返します。 |
 | `aya_query` | `scope` を調べます。`collection` は `notes`、`clips`、`crossing`、`omitted`、`automation`、`markers`。`proposalId` を指定すると候補の譜面を調べます。 |
 | `aya_propose` | `request` に選択範囲と操作を渡します。プレビュー用の `proposalId` と差分の最初の16件が返ります。 |
+| `aya_merge` | `proposalIds` に同じ版の候補を2〜6件指定します。合成できれば、その候補を新しい `proposalId` に置き換え、差分の最初の16件を返します。 |
 | `aya_preview` | `range` に `unit`、`start`、`end` を渡します。`proposalId` を省くと現在の譜面の WAV が1本、指定すると前後の WAV が2本できます。 |
 | `aya_apply` / `aya_discard` | `proposalId` を使って案を適用するか、候補から外します。 |
 | `aya_save` | 現在の版を新しい `project.aya` に保存します。 |
@@ -68,7 +73,7 @@ Codex を開き、`/mcp` で `aya-take` のツールが使えることを確認�
 
 ## 開発時の接続試験
 
-Node.js で、同梱の小さな MCP クライアントから実行ファイルを直接試せます。接続、ページ送り、変更前後の WAV、案の適用、元ファイルとの比較、保存した曲の再読込、ステム、終了イベント後の無音を検査します。試験の WAV とプロジェクトは `.work/mcp-smoke/` に残ります。
+Node.js で、同梱の小さな MCP クライアントから実行ファイルを直接試せます。接続、ページ送り、提案の合成と競合、試聴と採用後の WAV の一致、元ファイルとの比較、保存した曲の再読込、ステム、終了イベント後の無音を検査します。試験の WAV とプロジェクトは `.work/mcp-smoke/` に残ります。
 
 ```powershell
 node tests/mcp/smoke.mjs 'C:\Aya\aya-score.exe'

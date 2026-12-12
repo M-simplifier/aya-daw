@@ -216,7 +216,7 @@ parseAutomation = strictObject "automation lane" automationKeys $ \fields ->
 
 parsePoint :: Value -> Parser Point
 parsePoint = withArray "[absoluteBeat, value]" $ \row -> case Vector.toList row of
-  [position, value] -> Point <$> (projectBeat position <?> Index 0) <*> (finiteNumber value <?> Index 1)
+  [position, value] -> Point <$> (parseJSON position <?> Index 0) <*> (finiteNumber value <?> Index 1)
   _ -> fail "Expected [absoluteBeat, value]"
 
 parseAsset :: Value -> Parser AssetSource
@@ -232,17 +232,19 @@ parsePattern :: Int -> Value -> Parser Pattern
 parsePattern index = strictObject "pattern" patternKeys $ \fields -> do
   ident <- fields .: "id"
   name <- fields .:? "name" .!= unId ident
-  exactLength <- fields .: "length"
-  lengthBeats <- serializedBeat exactLength <?> Key "length"
+  lengthBeats <- fields .: "length"
   when (Keys.member "motif" fields && any (`Keys.member` fields) ["notes", "generator"])
     (fail "Choose one of notes, generator, or motif for this pattern" <?> Key "motif")
   notes <- fromMaybe [] <$> optionalWith fields "notes" (items "notes" 32768 (parseNote index))
   generator <- optionalWith fields "generator" (nativeObject "generator" generatorKeys)
   when (isJust generator && not (null notes)) (fail "Choose notes or a generator for this pattern")
-  motif <- optionalWith fields "motif" (parseMotif exactLength)
+  motif <- optionalWith fields "motif" (parseMotif lengthBeats)
   transforms <- fromMaybe [] <$> optionalWith fields "transforms"
     (items "transforms" 32 (const (nativeObject "transform" transformKeys)))
-  pure (Pattern ident name lengthBeats (maybe notes (motifNotes index) motif) generator transforms)
+  let writtenNotes = maybe notes (motifNotes index) motif
+  when (isJust motif && any (\n -> not (fitsWrittenBeat (noteStart n) && fitsWrittenBeat (noteDuration n))) writtenNotes)
+    (fail "Motif produced a beat beyond the project precision limit" <?> Key "motif")
+  pure (Pattern ident name lengthBeats writtenNotes generator transforms)
 
 parseMotif :: Beat -> Value -> Parser Motif
 parseMotif lengthBeats = strictObject "motif" (motifRequired ++ motifOptional) $ \fields -> do
@@ -292,11 +294,11 @@ positivePair = withArray "a pair of positive integers" $ \pair -> case Vector.to
   where part = fmap toInteger . positiveInteger
 
 positiveRatio :: Value -> Parser Rational
-positiveRatio value@(Number _) = do
+positiveRatio value@(Array _) = uncurry (%) <$> positivePair value
+positiveRatio value = do
   position <- parseJSON value :: Parser Beat
-  unless (position > 0) (fail "Expected a positive number or [numerator, denominator]")
+  unless (position > 0) (fail "Expected a positive number, fraction string or [numerator, denominator]")
   pure (toRational position)
-positiveRatio value = uncurry (%) <$> positivePair value
 
 parsePairMidpoint :: Value -> Parser Rational
 parsePairMidpoint value = do
@@ -318,24 +320,15 @@ motifNotes patternIndex motif = go 0 0 (motifCells motif)
       where
         nextPulse = pulse + count
         following = go (index + 1) nextPulse rest
-        exactStart = pulseTime pulse
-        exactEnd = exactStart + beat (motifGate motif) * (pulseTime nextPulse - exactStart)
-        start = motifProjectBeat exactStart
-        end = motifProjectBeat exactEnd
-
--- Use one decimal grid for both interval ends. Independently rounding the
--- start and duration through Double can make an exact fit exceed its cell.
--- At Aya's maximum pattern length, these decimals survive a project round trip.
-motifProjectBeat :: Beat -> Beat
-motifProjectBeat position = beat (floor (toRational position * fromInteger resolution) % resolution)
-  where resolution = 1000000000000
+        start = pulseTime pulse
+        end = start + beat (motifGate motif) * (pulseTime nextPulse - start)
 
 parseNote :: Int -> Int -> Value -> Parser Note
 parseNote patternIndex noteIndex = withArray "[start, duration, pitch, velocity]" $ \row ->
   case Vector.toList row of
     [start, duration, pitch, velocity] ->
       Note (scoreNoteId patternIndex noteIndex)
-        <$> (projectBeat start <?> Index 0) <*> (projectBeat duration <?> Index 1)
+        <$> (parseJSON start <?> Index 0) <*> (parseJSON duration <?> Index 1)
         <*> (finiteNumber pitch <?> Index 2) <*> (finiteNumber velocity <?> Index 3)
     _ -> fail "Expected [start, duration, pitch, velocity]"
 
@@ -346,11 +339,11 @@ parseClip :: (Text -> Id) -> Map.Map Id Beat -> Int -> Value -> Parser Clip
 parseClip makeId patternLengths index = strictObject "clip" clipKeys $ \fields -> do
   track <- fields .: "track"
   patternIdValue <- fields .: "pattern"
-  position <- fieldWith fields "at" projectBeat
+  position <- fields .: "at"
   patternLengthBeats <- case Map.lookup patternIdValue patternLengths of
     Nothing -> fail ("Unknown pattern " <> Text.unpack (unId patternIdValue)) <?> Key "pattern"
     Just lengthBeats -> pure lengthBeats
-  lengthBeats <- fromMaybe patternLengthBeats <$> optionalWith fields "length" projectBeat
+  lengthBeats <- fromMaybe patternLengthBeats <$> optionalWith fields "length" parseJSON
   transpose <- fromMaybe 0 <$> optionalWith fields "transpose" finiteNumber
   gain <- fromMaybe 1 <$> optionalWith fields "gain" finiteNumber
   pure (Clip (makeId ("score.clip." <> rowNumber index)) track patternIdValue position lengthBeats transpose gain)
@@ -376,14 +369,6 @@ requireDistinctIds = check Map.empty
 
 rowNumber :: Int -> Text
 rowNumber = Text.pack . show . (+ 1)
-
--- Project files serialize beats through Double. Validate that same precision
--- before writing, so playback and inspection use the admitted timing.
-projectBeat :: Value -> Parser Beat
-projectBeat value = parseJSON value >>= serializedBeat
-
-serializedBeat :: Beat -> Parser Beat
-serializedBeat = parseJSON . toJSON
 
 finiteNumber :: Value -> Parser Double
 finiteNumber = withScientific "number" $ \value ->
@@ -417,6 +402,7 @@ items label limit parse = withArray label $ \values -> do
 scoreSchema :: Value
 scoreSchema = object
   [ "version" .= (1 :: Int)
+  , "beats" .= ("Pattern lengths, note starts/durations, clip positions/lengths and automation positions accept exact decimals or fraction strings such as 7/24. Motif unit and gate also accept [numerator, denominator]." :: Text)
   , "commands" .= (["build SCORE.json OUTPUT.aya","inspect PROJECT.aya","render PROJECT.aya OUTPUT.wav",
                     "contour INPUT.json","capabilities","schema edit","schema export","schema perform","schema master",
                     "schema conductor","schema mixer"] :: [Text])

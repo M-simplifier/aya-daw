@@ -1,6 +1,6 @@
 # Aya
 
-[Listen and play with the score](https://m-simplifier.github.io/aya-daw/en/) · [Windows x64](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [日本語](README.ja.md) · [0.3.0 release notes](docs/releases/v0.3.0.md)
+[Listen and play with the score](https://m-simplifier.github.io/aya-daw/en/) · [Windows x64](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [日本語](README.ja.md) · [0.4.0 release notes](docs/releases/v0.4.0.md)
 
 **Change one entrance of a melody. Let its other appearances remember the original.**
 
@@ -8,10 +8,16 @@ Aya is a local composition studio for Windows. A note can belong to a written ph
 
 [![AURORA in the Aya editor](https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg)](https://m-simplifier.github.io/aya-daw/en/)
 
+## One score, two clocks
+
+[Listen in stereo](https://m-simplifier.github.io/aya-daw/en/). At eight seconds the two pianos begin to disagree. The same F lands at 14½ seconds on the left and 17⅓ on the right. By 24 seconds they agree again. Open `examples/straight.aya` and `examples/orbit.aya` in the Windows download, or [compose your own clocks](src/Aya/Time.hs).
+
+[Exact beats](docs/exact-beats.md) · [Extract a passage with its reverb](docs/audition.md) · [How seeking works](docs/rewind.md) · [Synthesize a shoreline](docs/field.md) · [Growl bass](docs/fracture.md) · [Pitch bends](docs/bend.md)
+
 ## Hear the first change
 
 1. Extract the ZIP to a writable folder and double-click **Launch.cmd**. The editor opens in your browser. Playback uses a local native worker. The controls are in Japanese.
-2. Open **AURORA** and press Space. A bell sounds every 13 eighth notes against a bar of eight. At 0:20.8 they meet on the downbeat and the choir takes the melody. All 18 tracks are synthesized in Aya. [Listen to the original WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.3.0/aurora.wav).
+2. Open **AURORA** and press Space. A bell sounds every 13 eighth notes against a bar of eight. At 0:20.8 they meet on the downbeat and the choir takes the melody. All 18 tracks are synthesized in Aya. [Listen to the original WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.wav).
 3. Select the pink clip at bar 14 on **Aurora**, the second track. Choose **With AI**, **2半音上げる** (up two semitones), **例を試す**, then **差分を表示**. Switch between **A** and **B** to hear the first eight bars of the choir with the band. The example runs locally. You can also copy a request for a model you choose and paste its proposal back.
 4. Accept with **この提案を採用** or discard with **採用せず閉じる**. Ctrl+Z undoes the accepted edit. **保存** downloads the editable `.aya` file, with imported samples embedded. **開く** opens it. Save your work and run **Close.cmd** to stop the local service.
 

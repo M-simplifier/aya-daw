@@ -46,6 +46,30 @@ $draft.scope | ConvertTo-Json -Depth 8 | Set-Content .\scope.json -Encoding UTF8
 .\aya-score.exe query .\answer.aya .\scope.json
 ~~~
 
+## 弦とベルの提案を一緒に聴く
+
+同じ `original.aya` を見た二人が、Signal の最後のソを直す案と、Answer のベルを弱める案を作ったとします。二人の `propose` の結果を `proposals` に並べると、`merge` で二つの変更が入った提案を作れます。次の例は上で作った `proposal.json` を使います。
+
+~~~powershell
+'{"scope":{"trackId":"answer","start":12,"end":16},"operations":[{"op":"velocity","factor":0.8}]}' |
+  Set-Content .\bell.json -Encoding UTF8
+.\aya-score.exe propose .\original.aya .\bell.json |
+  Set-Content .\bell-proposal.json -Encoding UTF8
+$batch = @{proposals = @(
+  (Get-Content .\proposal.json -Raw -Encoding UTF8 | ConvertFrom-Json)
+  (Get-Content .\bell-proposal.json -Raw -Encoding UTF8 | ConvertFrom-Json)
+)}
+$batch | ConvertTo-Json -Depth 16 | Set-Content .\combine.json -Encoding UTF8
+.\aya-score.exe merge .\original.aya .\combine.json |
+  Set-Content .\combined.json -Encoding UTF8
+.\aya-score.exe preview .\original.aya .\combined.json .\listen.json .\both
+.\aya-score.exe apply .\original.aya .\combined.json .\duet.aya
+~~~
+
+合成に渡せるのは、同じ原曲から作った `propose` の結果か、その中の `request` です。案が変えた音符の ID が別々なら、同じ小節や同じクリップの案も一緒に使えます。同じオートメーションに手を入れたときは、変更区間が重ならず、境界の制御点を一つにできる案を合成できます。
+
+同じ音符を変更する案が二つあると `merge-note-conflict` が出ます。メッセージには二つの案の番号と音符の ID が入ります。別々に挿入した音が同じクリップで同じ仮 ID を使う場合も含みます。その場合は一つの `propose` に二つの挿入を書けます。同じレーンに重なる区間を書いた場合や、異なる境界が同じ音声フレームになる場合は `merge-automation-conflict` になります。最初に作った案は合計6件まで一緒に扱えます。合成済みの案も、現在の原曲から作られたものなら `proposals` に入れられます。
+
 ## 自分の曲で範囲を決める
 
 `aya-score inspect 曲名.aya` の `trackDetails` でトラック ID を調べます。`query` に渡すファイルには `scope` の中身だけを書きます。たとえば `{"trackId":"signal","start":8,"end":12}` です。
@@ -104,6 +128,8 @@ $draft.scope | ConvertTo-Json -Depth 8 | Set-Content .\scope.json -Encoding UTF8
 ## 実装と検証
 
 `aya-score schema edit` で機械から読める操作一覧を取得できます。CLI と画面は [Aya.Edit](../src/Aya/Edit.hs) の `query`、`propose`、`apply` を呼びます。`POST /api/edit/context` には `{project,scope}` を、`/api/edit/preview` と `/api/edit/apply` には `{project,proposal}` を渡します。後の二つは `{project,resolved,report}` を返します。呼び出し側が表示中の曲と照合して保存します。
+
+`merge` は元の譜面で一案ずつ評価した編集結果を使います。先に足した音符に別の案の「全音を移調」が及ぶことを防げます。複数案をまとめたときの `beforeCount` と `afterCount` は、各案の範囲内にある音符を ID で数えます。順番やまとめ方を変えても、合成できる案の譜面とレポートは一致します。テストでは、同じクリップ内の別々の音符を選ぶ案、テンポ変更点を共有する隣接カーブ、境界が同じ音声フレームに入る反例を扱います。
 
 - [Cycling '74 の Clip API](https://docs.cycling74.com/apiref/lom/clip/) にある、取得した音符 ID で一部だけを変更する方式を参考にしました。Aya は配置と反復回を含む ID を使い、該当音がない場合は位置を推測せずに失敗を返します。
 - [RFC 6902 の逐次評価](https://www.rfc-editor.org/rfc/rfc6902.html#section-3) と [RFC 9110 の If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1) を参考に、操作の順序と原曲の照合を決めました。Aya 独自の音楽操作と JSON 内の照合値を使います。

@@ -220,10 +220,10 @@ route session request = case (requestMethod request,pathInfo request) of
     case parseEither transportRequest value of
       Left message -> pure (parseFailure message)
       Right (action,position) ->
-        if not (validFinite position) || position < 0 || position > beats (projectLengthBeats project)
+        if position < 0 || position > projectLengthBeats project
           then pure (errorsResponse status422 (problem "beat" "seek-range" "移動先を曲の範囲内にしてください。"))
           else case lookup action [("play",Audio.Play),("pause",Audio.Pause),("stop",Audio.Stop),
-                     ("seek",Audio.Seek (fromInteger (Clock.beatToFrame (compiledTimeline compilation) (toRational (fromDecimal position)))))] of
+                     ("seek",Audio.Seek (fromInteger (Clock.beatToFrame (compiledTimeline compilation) (toRational position))))] of
             Nothing -> pure (errorsResponse status422 (problem "action" "transport" "再生操作が見つかりません。"))
             Just Audio.Stop -> engineOperation session $ \engine -> do
               result <- Audio.sendTransport engine Audio.Stop
@@ -443,7 +443,7 @@ engineJSON compilation value = object ["available" .= Audio.engineAvailable valu
 
 materializeRequest :: Value -> Parser (Project,Id)
 materializeRequest = withObject "materialize" $ \o -> (,) <$> o .: "project" <*> o .: "patternId"
-transportRequest :: Value -> Parser (Text,Double)
+transportRequest :: Value -> Parser (Text,Beat)
 transportRequest = withObject "transport" $ \o -> (,) <$> o .: "action" <*> o .:? "beat" .!= 0
 assetRequest :: Value -> Parser (Text,Text)
 assetRequest = withObject "asset" $ \o -> (,) <$> o .: "name" <*> o .: "data"

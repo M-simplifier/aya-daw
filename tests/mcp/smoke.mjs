@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const repository = fileURLToPath(new URL('../../', import.meta.url));
 assert(process.argv[2], 'Usage: node tests/mcp/smoke.mjs PATH_TO_AYA_SCORE');
 const executable = resolve(process.argv[2]);
-const scratch = join(repository, '.work', 'mcp-smoke');
+const scratch = process.env.AYA_MCP_CHECKS ?? join(repository, '.work', 'mcp-smoke');
 await mkdir(scratch, { recursive: true });
 const run = await mkdtemp(join(scratch, 'run-'));
 const source = join(run, '試験曲.aya');
@@ -117,7 +117,7 @@ try {
   legacy.notify('notifications/initialized');
   const { tools } = (await legacy.request('tools/list')).result;
   assert.deepEqual(tools.map(tool => tool.name), ['aya_inspect', 'aya_schema', 'aya_query', 'aya_propose',
-    'aya_preview', 'aya_apply', 'aya_discard', 'aya_save', 'aya_export', 'aya_perform']);
+    'aya_preview', 'aya_apply', 'aya_discard', 'aya_save', 'aya_export', 'aya_perform', 'aya_merge']);
   assert(tools.every(tool => tool.inputSchema.type === 'object'));
   assert.equal((await legacy.request('tools/call', { name: 'run_command' })).error.code, -32602);
   assert.equal((await legacy.request('resources/read', { uri: 'file:///secret' })).error.code, -32601);
@@ -168,8 +168,40 @@ try {
   const dropped = await legacy.tool('aya_propose', { request });
   await legacy.tool('aya_discard', { proposalId: dropped.proposalId });
   assert.equal((await legacy.call('aya_apply', { proposalId: dropped.proposalId })).isError, true);
-  const applied = await legacy.tool('aya_apply', { proposalId: proposal.proposalId });
+  const pending = (await legacy.tool('aya_inspect')).proposals;
+  const conflict = await legacy.call('aya_merge', { proposalIds: [proposal.proposalId, second.proposalId] });
+  assert.equal(conflict.structuredContent.errors[0].code, 'merge-note-conflict');
+  assert(conflict.structuredContent.errors[0].message.includes(before.items[0].id));
+  const missing = await legacy.call('aya_merge', { proposalIds: [proposal.proposalId, dropped.proposalId] });
+  assert.equal(missing.structuredContent.errors[0].code, 'stale-proposal');
+  assert.equal((await legacy.call('aya_merge', { proposalIds: [proposal.proposalId, proposal.proposalId] })).isError, true);
+  assert.deepEqual((await legacy.tool('aya_inspect')).proposals, pending, 'A rejected merge keeps every pending ID');
+
+  const harmonyScope = { ...broad, noteIds: [next.items[0].id] };
+  const harmony = await legacy.tool('aya_query', { scope: harmonyScope });
+  const complement = await legacy.tool('aya_propose', { request: { scope: harmonyScope,
+    revision: harmony.revision, operations: [{ op: 'transpose', semitones: -1 }] } });
+  const inputs = [proposal.proposalId, complement.proposalId];
+  const merged = await legacy.tool('aya_merge', { proposalIds: inputs });
+  assert.equal(merged.sessionRevision, 0);
+  assert.equal(merged.changeCount, 2);
+  assert.deepEqual(merged.mergedProposalIds, inputs);
+  assert.deepEqual((await legacy.tool('aya_inspect')).proposals, [second.proposalId, merged.proposalId]);
+  for (const id of inputs) {
+    const consumed = await legacy.call('aya_apply', { proposalId: id });
+    assert.equal(consumed.structuredContent.errors[0].code, 'stale-proposal');
+  }
+  const mergedBefore = await legacy.tool('aya_query', { scope: harmonyScope });
+  const mergedAfter = await legacy.tool('aya_query', { scope: harmonyScope, proposalId: merged.proposalId });
+  assert.equal(mergedBefore.items[0].pitch, harmony.items[0].pitch);
+  assert.equal(mergedAfter.items[0].pitch, harmony.items[0].pitch - 1);
+  const range = { unit: 'beats', start: 8, end: 12 };
+  const audition = await legacy.tool('aya_preview', { proposalId: merged.proposalId, range });
+  assert.notDeepEqual(await readFile(audition.takes[0].file), await readFile(audition.takes[1].file));
+  const applied = await legacy.tool('aya_apply', { proposalId: merged.proposalId });
   assert.equal(applied.sessionRevision, 1);
+  const committedAudio = await legacy.tool('aya_preview', { range });
+  assert.deepEqual(await readFile(committedAudio.takes[0].file), await readFile(audition.takes[1].file));
   const stale = await legacy.call('aya_apply', { proposalId: second.proposalId });
   assert.equal(stale.structuredContent.errors[0].code, 'stale-proposal');
   assert.equal((await legacy.call('aya_save', { path: source })).isError, true);
