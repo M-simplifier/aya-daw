@@ -71,6 +71,28 @@ try {
   let compiled = await api('compile',project); assert.ok(compiled.resolved.notes.length>80);
   assert.ok(compiled.resolved.notes.every(note=>note.start>=0 && note.start+note.duration<=32+1e-10));
   pass('blank -> rhythm, bass, chords, melody -> intro/main/variation/outro arrangement');
+  // A take can have its own tempo, length and meters. A client disappearing
+  // after stop must not leave a second document audible over the original.
+  const take={...structuredClone(project),tempo:60,lengthBeats:40};
+  take.tracks.reverse();
+  await api('preview-plan',take);
+  await api('transport',{action:'seek',beat:35});
+  await sleep(120);
+  const monitoring=await api('status');
+  assert.equal(monitoring.frame,35*48000);
+  assert.equal(monitoring.beat,35);
+  assert.deepEqual(monitoring.engine.trackIds,take.tracks.map(track=>track.id));
+  assert.deepEqual((await api('bootstrap')).project,compiled.project);
+  await api('preview-plan',{...take,tempo:0},422);
+  assert.equal((await api('status')).beat,35);
+  await api('transport',{action:'stop'});
+  await api('transport',{action:'seek',beat:35},422);
+  await api('transport',{action:'seek',beat:2});
+  await sleep(120);
+  const restored=await api('status');
+  assert.equal(restored.frame,48000);
+  assert.deepEqual(restored.engine.trackIds,project.tracks.map(track=>track.id));
+  pass('preview has independent transport and meters, stop restores the committed plan');
   const materialized=await api('materialize',{project,patternId:'p-lead'});
   const direct=materialized.project.patterns.find(pattern=>pattern.id==='p-lead');
   assert.equal(direct.generator,null); assert.equal(direct.transforms.length,0);

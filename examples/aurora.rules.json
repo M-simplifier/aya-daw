@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "Footprints", "on": "spark", "track": "lantern", "pattern": "strike",
+      "pick": "value", "transpose": -12, "delayBeats": 3.25,
+      "gain": [0.74, 0.92], "stretch": 0.65
+    },
+    {
+      "id": "Retrace", "on": "waltz", "track": "chime", "pattern": "strike",
+      "pick": "value", "gain": 0.54, "stretch": 0.85,
+      "recall": {"from": "spark", "limit": 3, "fitBeats": 3, "order": "reverse"}
+    },
+    {
+      "id": "Ring together", "on": "answer", "track": "chime", "pattern": "strike",
+      "pick": "value", "gain": 0.63, "pan": 0
+    }
+  ]
+}

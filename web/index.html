@@ -3,49 +3,89 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1c1d1c">
+  <meta name="theme-color" content="#10131c">
   <title>Aya — 音を編む</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23222422'/%3E%3Cpath d='M14 47 31 15h5l15 32M21 34h23' fill='none' stroke='%23d7ad78' stroke-width='5'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -5 48 48'%3E%3Crect y='-5' width='48' height='48' rx='9' fill='%2310131c'/%3E%3Cpath d='M3 31L16 7L29 31L42 7M14 31L27 7L40 31' fill='none' stroke='%23ffc177' stroke-width='3.5' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/film.css">
+  <link rel="stylesheet" href="/mixer.css">
 </head>
 <body>
   <div id="app" aria-busy="true">
     <header class="app-header">
-      <a class="brand" href="/" aria-label="Aya ホーム"><span class="brand-mark">A</span><span>Aya<small>音を編む</small></span></a>
+      <div class="brand" aria-label="Aya">
+        <svg viewBox="0 0 48 38" aria-hidden="true"><path d="M3 31L16 7L29 31L42 7M14 31L27 7L40 31" stroke="currentColor" fill="none" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/></svg>Aya
+      </div>
       <div class="project-identity"><input id="project-name" aria-label="曲名" value="Aya" maxlength="120"><span id="save-state">読み込み中…</span></div>
+      <nav class="views" aria-label="制作画面">
+        <button data-action="arrange" aria-pressed="true"><svg viewBox="0 0 20 20"><path d="M2 4h9m3 0h4M2 10h4m3 0h9M2 16h13"/></svg>編曲</button>
+        <button data-action="mixer" aria-pressed="false"><svg viewBox="0 0 20 20"><path d="M4 2v16M10 2v16M16 2v16"/><path d="M2 7h4m2 6h4m2-8h4" stroke-width="3.5"/></svg>ミキサー</button>
+        <button data-action="performance" title="出来事の時刻や強さから演奏を作る"><svg viewBox="0 0 20 20"><path d="M1 11h4l2-6 4 11 3-9 2 4h3"/></svg>イベント</button>
+      </nav>
       <nav class="file-actions" aria-label="プロジェクト">
-        <button data-action="new" title="空の曲を作る">新規</button><button data-action="open">開く</button><button data-action="save" class="subtle-accent">保存 <kbd>Ctrl S</kbd></button>
+        <button data-action="new" title="空の曲を作る">新規</button><button data-action="open">開く</button><button data-action="save" class="subtle-accent" title="保存 (Ctrl S)">保存</button>
+        <button data-action="aurora" title="同梱曲 AURORA を開く" class="open-aurora">AURORA</button>
         <button data-action="export" class="export-button">書き出す <span aria-hidden="true">↗</span></button><button data-action="help" class="help-button" title="操作ガイド">使い方</button>
       </nav>
     </header>
     <section class="transport" aria-label="再生と曲の設定">
       <div class="transport-buttons"><button data-action="rewind" title="曲頭へ (Home)" aria-label="曲頭へ">|◀</button><button data-action="stop" title="停止 (Enter)" aria-label="停止">■</button><button data-action="play" id="play-button" class="play-button" title="再生・一時停止 (Space)">▶ <span>再生</span></button><button data-action="record" id="record-button" title="PC鍵盤の演奏を選択音型へ録音" aria-pressed="false"><span class="record-dot"></span><span>録音</span></button></div>
-      <button class="position" data-action="seek-dialog" title="再生位置を指定"><span id="position">01 : 01 : 00</span><small>小節 · 拍 · 1/100拍</small></button>
+      <button class="position" data-action="seek-dialog" title="再生位置を指定"><span id="position">01 : 01 : 00</span><small id="position-time">00:00.000</small></button>
       <label class="tempo-control"><span>BPM</span><input id="tempo" type="number" min="30" max="300" step="0.1" value="108" aria-label="テンポ"></label>
+      <button data-action="conductor" class="cue-launch" title="テンポ変更、同期点、目印を編集"><small id="actual-bpm"></small><span>拍と秒</span></button>
       <div class="transport-divider"></div>
       <label class="loop-toggle"><input id="loop-enabled" type="checkbox"><span>↻ ループ</span></label>
       <div class="loop-range"><label>始<input id="loop-start" type="number" min="1" step="0.25" value="1" aria-label="ループ開始小節"></label><span>—</span><label>終<input id="loop-end" type="number" min="1" step="0.25" value="5" aria-label="ループ終了小節"></label></div>
       <div class="transport-spacer"></div>
+      <div class="overview" title="曲全体を表示。クリックで移動し、ドラッグで範囲を選択"><canvas id="overview" aria-label="トラックと配置の全景"></canvas><i id="overview-window"></i><b id="overview-head"></b></div>
       <div class="master"><label>MASTER<input id="master-gain" type="range" min="0" max="2" step="0.01" value="0.8" aria-label="マスター音量"></label><div class="meters" aria-label="出力レベル"><i id="meter-left"></i><i id="meter-right"></i></div><span id="clip-indicator" title="出力が上限に達しています">CLIP</span></div>
     </section>
     <div class="notice" id="notice" role="status" hidden><span id="notice-text"></span><button data-action="dismiss-notice" aria-label="通知を閉じる">×</button></div>
     <main class="workspace">
       <section class="arrangement" aria-labelledby="arrangement-title">
-        <div class="section-toolbar"><h1 id="arrangement-title">アレンジ</h1><button data-action="focus-arrangement" id="focus-arrangement">編曲を広く</button><div class="toolbar-spacer"></div><label class="compact-label">長さ <input id="song-bars" type="number" min="1" max="1024" value="16" aria-label="曲の長さ（小節）">小節</label><button data-action="tuning">音律 <span id="tuning-summary">12音</span></button><button data-action="fit-song">曲全体</button><label class="zoom-control">表示<input id="timeline-zoom" type="range" min="0.1" max="64" step="0.1" value="28" aria-label="タイムラインの拡大率"></label></div>
-        <div class="arrange-body"><div class="track-column"><div class="track-column-title">TRACKS <button data-action="add-track" title="トラック追加">＋ 追加</button></div><div id="track-headers"></div></div><div class="timeline-scroll" id="timeline-scroll"><div id="timeline" class="timeline"><div id="ruler" class="ruler"></div><div id="timeline-lanes"></div><div id="arrange-playhead" class="playhead"><i></i></div></div></div></div>
-        <div class="arrange-footer"><div class="history-buttons"><button data-action="undo" id="undo-button" title="元に戻す (Ctrl Z)">↶ 元に戻す</button><button data-action="redo" id="redo-button" title="やり直す (Ctrl Shift Z)">↷</button></div><span id="selection-summary">音型を選択するか、空いた場所をダブルクリック</span><div class="toolbar-spacer"></div><button data-action="add-pattern">＋ 音型を置く</button><button data-action="duplicate-clip" id="duplicate-clip">複製</button><button data-action="delete-clip" id="delete-clip" class="text-danger">削除</button></div>
+        <div class="section-toolbar"><h1 id="arrangement-title">アレンジ</h1><button title="音型をたたみ、全トラックを見渡す" data-action="focus-arrangement" id="focus-arrangement">編曲を広く</button>
+          <div class="toolbar-spacer"></div>
+          <button data-action="drop-marker" title="再生位置に目印を置く">＋ 目印</button>
+          <button data-action="range-loop" id="range-loop" title="選択した範囲をループ">範囲をループ</button>
+          <button data-action="collab" class="ai-action" title="範囲を決めてAIへの依頼を作る。提案を聴き比べて採用">With AI</button><label class="compact-label">長さ <input id="song-bars" type="number" min="1" max="1024" value="16" aria-label="曲の長さ（小節）">小節</label><button data-action="tuning">音律 <span id="tuning-summary">12音</span></button><button data-action="fit-song">曲全体</button><label class="zoom-control">表示<input id="timeline-zoom" type="range" min="0.1" max="64" step="0.1" value="28" aria-label="タイムラインの拡大率"></label></div>
+        <div class="arrange-body"><div class="track-column"><div class="track-column-title"><span id="track-count">TRACKS</span> <button data-action="add-track" title="トラック追加">＋ 追加</button></div><div id="track-headers"></div></div><div class="timeline-scroll" id="timeline-scroll"><div id="timeline" class="timeline"><div id="ruler" class="ruler" title="クリックで移動、ドラッグで範囲選択"></div><div id="time-selection" hidden></div><div id="timeline-lanes"></div><div id="arrange-playhead" class="playhead"><i></i></div></div></div></div>
+        <div class="arrange-footer"><div class="history-buttons"><button data-action="undo" id="undo-button" title="元に戻す (Ctrl Z)">↶ 元に戻す</button><button data-action="redo" id="redo-button" title="やり直す (Ctrl Shift Z)">↷</button></div><button data-action="clear-range" hidden id="clear-range" aria-label="範囲選択を解除">×</button><span id="selection-summary">音型を選択するか、空いた場所をダブルクリック</span><div class="toolbar-spacer"></div><button data-action="add-pattern">＋ 音型を置く</button><button data-action="duplicate-clip" id="duplicate-clip">複製</button><button data-action="delete-clip" id="delete-clip" class="text-danger">削除</button></div>
       </section>
       <section class="editor" aria-labelledby="editor-title">
-        <div class="section-toolbar editor-toolbar"><h2 id="editor-title">音型</h2><button data-action="focus-editor" id="focus-editor">音型を広く</button><div class="toolbar-spacer"></div><label class="compact-label">グリッド<select id="quantize" aria-label="ノートのグリッド"><option value="1">1拍</option><option value="0.5">1/2拍</option><option value="0.25" selected>1/4拍</option><option value="0.125">1/8拍</option><option value="0.3333333333">3連</option><option value="0">自由</option></select></label><label class="zoom-control">表示<input id="note-zoom" type="range" min="20" max="100" value="44" aria-label="音符の拡大率"></label><button data-action="keyboard" id="keyboard-button" aria-pressed="false">PC鍵盤</button><button data-action="fit-notes" title="音符が見える高さへ">音域を合わせる</button></div>
+        <div class="section-toolbar editor-toolbar"><h2 id="editor-title">音型</h2><button data-action="focus-editor" id="focus-editor">音型を広く</button><div class="toolbar-spacer"></div><label class="compact-label">グリッド<select id="quantize" aria-label="ノートのグリッド"><option value="1">1拍</option><option value="0.5">1/2拍</option><option value="0.25" selected>1/4拍</option><option value="0.125">1/8拍</option><option value="0.3333333333">3連</option><option value="0">自由</option></select></label><label class="zoom-control">表示<input id="note-zoom" type="range" min="2" max="200" value="44" aria-label="音符の拡大率"></label><button data-action="keyboard" id="keyboard-button" aria-pressed="false">PC鍵盤</button><button data-action="fit-notes" title="音符が見える高さへ">音域を合わせる</button></div>
+        <div id="occurrence-banner" class="pattern-edit-banner" hidden></div>
         <div id="pattern-edit-banner" class="pattern-edit-banner" hidden></div>
         <div class="piano-viewport" id="piano-viewport"><div id="piano" class="piano"><div id="piano-ruler" class="piano-ruler"></div><div id="piano-keys" class="piano-keys"></div><div id="note-grid" class="note-grid"></div><div id="notes"></div><div id="piano-playhead" class="piano-playhead"></div></div><div class="editor-empty" id="editor-empty"><span class="empty-mark">♪</span><strong>最初の音型を置きましょう</strong><p>トラックの空いた場所をダブルクリック。<br>音符を描くか、右の「規則で作る」から始められます。</p><button data-action="add-pattern" class="accent">＋ 音型を置く</button></div></div>
-        <div class="note-toolbar" id="note-toolbar"><span id="note-selection-label">ダブルクリックで音符を追加 · 端をドラッグして長さを変更</span><div class="toolbar-spacer"></div><label>音高<input id="note-pitch" type="number" step="0.01" min="0" max="127" aria-label="音符の音高"></label><label>開始<input id="note-start" type="number" step="0.25" min="0" aria-label="音符の開始拍"></label><label>長さ<input id="note-duration" type="number" step="0.25" min="0.03125" aria-label="音符の長さ"></label><label>強さ<input id="note-velocity" type="number" step="0.01" min="0.01" max="1" aria-label="音符の強さ"></label><button data-action="delete-note" aria-label="選択音符を削除">削除</button></div>
+        <div id="velocity-lane" hidden><span>強さ</span><div id="velocity-scroll"><div id="velocity-plot"></div></div></div>
+        <div class="note-toolbar" id="note-toolbar">
+          <button id="velocity-toggle" data-action="velocity-lane" aria-pressed="false" title="音ごとの強さを表示。棒を上下にドラッグして調整">強弱</button>
+          <span id="note-selection-label">ダブルクリックで音符を追加 · 端をドラッグして長さを変更</span><div class="toolbar-spacer"></div>
+          <label>音高<input id="note-pitch" type="number" step="0.01" min="0" max="127" aria-label="音符の音高"></label>
+          <label>開始<input id="note-start" type="number" step="0.25" min="0" aria-label="音符の開始拍"></label>
+          <label>長さ<input id="note-duration" type="number" step="0.25" min="0.03125" aria-label="音符の長さ"></label>
+          <label>強さ<input id="note-velocity" type="number" step="0.01" min="0.01" max="1" aria-label="音符の強さ"></label>
+          <button data-action="delete-note" aria-label="選択音符を削除">削除</button>
+        </div>
       </section>
-      <aside class="inspector" aria-label="編集パネル"><div class="inspector-tabs" role="tablist"><button role="tab" aria-selected="true" data-tab="pattern">音型</button><button role="tab" aria-selected="false" data-tab="sound">音色</button><button role="tab" aria-selected="false" data-tab="automation">動き</button></div><div id="inspector-content" class="inspector-content"></div></aside>
+      <aside class="inspector" aria-label="編集パネル">
+        <div class="inspector-tabs" role="tablist" aria-label="編集パネル">
+          <button id="tab-pattern" role="tab" aria-selected="true" aria-controls="inspector-content" data-tab="pattern">音型</button>
+          <button id="tab-sound" role="tab" aria-selected="false" aria-controls="inspector-content" data-tab="sound">音色</button>
+          <button id="tab-automation" role="tab" aria-selected="false" aria-controls="inspector-content" data-tab="automation">動き</button>
+          <button id="tab-conductor" role="tab" aria-selected="false" aria-controls="inspector-content" data-tab="conductor">拍と秒</button>
+          <button id="tab-film" role="tab" aria-selected="false" aria-controls="film-root" data-tab="film">映像</button>
+        </div>
+        <div id="inspector-content" class="inspector-content" role="tabpanel"></div>
+        <div id="film-root" role="tabpanel" aria-labelledby="tab-film" hidden></div>
+      </aside>
     </main>
+    <section id="mixer-root" hidden aria-label="ミキサー"></section>
     <footer class="status-bar"><div class="engine-state"><i id="engine-led"></i><span id="engine-status">音声エンジンへ接続中</span></div><span id="compile-status">曲を読み込んでいます</span><div class="toolbar-spacer"></div><span id="keyboard-status">Space 再生 / 停止</span><span class="version" id="version">AYA</span></footer>
   </div>
   <input id="open-file" type="file" accept=".aya,.json,.mid,.midi,application/json,audio/midi" hidden><input id="wav-file" type="file" accept=".wav,audio/wav" hidden>
+  <dialog id="collab" aria-label="With AI"></dialog>
+  <dialog id="performance" aria-label="イベントから演奏"></dialog>
   <dialog id="modal"><div id="modal-content"></div><button class="dialog-close" data-action="close-modal" aria-label="閉じる">×</button></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <script type="module" src="/main.js"></script>

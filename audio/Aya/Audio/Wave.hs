@@ -1,6 +1,9 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Aya.Audio.Wave (decodeWave, writeWaveHeader, writePCM24Block) where
+module Aya.Audio.Wave
+  ( decodeWave, writeWaveHeader, writePCM24Block
+  , writeWaveHeaderAtRate, writePCM24BlockChannels, quantizePCM24
+  ) where
 
 import Aya.Audio.Types
 import Control.Monad (unless)
@@ -80,22 +83,35 @@ decodeWave bytes = do
             _ -> chunks (end + size `rem` 2) nextFormat nextAudio
 
 writeWaveHeader :: Handle -> Frame -> IO ()
-writeWaveHeader handle frames = Lazy.hPut handle $ Builder.toLazyByteString $
-  Builder.byteString "RIFF" <> Builder.word32LE (fromIntegral (36 + frames*6)) <>
+writeWaveHeader handle = writeWaveHeaderAtRate handle sampleRate 2
+
+-- The caller writes the data chunk and its alignment byte (if its length is odd).
+writeWaveHeaderAtRate :: Handle -> Int -> Int -> Frame -> IO ()
+writeWaveHeaderAtRate handle rate channels frames = Lazy.hPut handle $ Builder.toLazyByteString $
+  Builder.byteString "RIFF" <> Builder.word32LE (fromIntegral (36 + dataBytes + dataBytes `rem` 2)) <>
   Builder.byteString "WAVEfmt " <> Builder.word32LE 16 <> Builder.word16LE 1 <>
-  Builder.word16LE 2 <> Builder.word32LE (fromIntegral sampleRate) <>
-  Builder.word32LE (fromIntegral (sampleRate*6)) <> Builder.word16LE 6 <>
-  Builder.word16LE 24 <> Builder.byteString "data" <> Builder.word32LE (fromIntegral (frames*6))
+  Builder.word16LE (fromIntegral channels) <> Builder.word32LE (fromIntegral rate) <>
+  Builder.word32LE (fromIntegral (rate * blockAlign)) <> Builder.word16LE (fromIntegral blockAlign) <>
+  Builder.word16LE 24 <> Builder.byteString "data" <> Builder.word32LE (fromIntegral dataBytes)
+  where
+    blockAlign = 3 * channels
+    dataBytes = frames * fromIntegral blockAlign
+
+quantizePCM24 :: Float -> Int32
+quantizePCM24 value = round (max (-1) (min (1 - 1 / 8388608) value) * 8388608)
 
 writePCM24Block :: Handle -> Ptr Float -> Ptr Word8 -> Int -> IO ()
-writePCM24Block handle input bytes frames = fill 0 >> hPutBuf handle bytes (frames*6)
+writePCM24Block handle = writePCM24BlockChannels handle 2
+
+writePCM24BlockChannels :: Handle -> Int -> Ptr Float -> Ptr Word8 -> Int -> IO ()
+writePCM24BlockChannels handle channels input bytes frames = fill 0 >> hPutBuf handle bytes (values * 3)
   where
+    values = frames * channels
     fill !index
-      | index >= frames*2 = pure ()
+      | index >= values = pure ()
       | otherwise = do
           value <- peekElemOff input index
-          let limited = max (-1) (min (1-1/8388608) value)
-              sample = round (limited * 8388608) :: Int32
+          let sample = quantizePCM24 value
           pokeElemOff bytes (index*3) (fromIntegral sample)
           pokeElemOff bytes (index*3+1) (fromIntegral (sample `shiftR` 8))
           pokeElemOff bytes (index*3+2) (fromIntegral (sample `shiftR` 16))

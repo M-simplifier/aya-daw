@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "silenceOn": "blackout",
+  "rules": [
+    {
+      "id": "coin", "on": "fall", "track": "cable", "pattern": "fall",
+      "transpose": [-12, 0], "gain": [0.7, 1.05], "stretch": [1.65, 0.72]
+    },
+    {
+      "id": "rungs", "on": "touch", "track": "rung", "pattern": "stairs",
+      "pick": "value", "transpose": 12, "gain": [0.69, 0.94]
+    },
+    {
+      "id": "song", "on": "sing", "track": "mouth", "pattern": "stairs",
+      "pick": "value", "pan": 0, "stretch": 1.18, "gain": [0.88, 1.08],
+      "recall": {"from": "touch", "limit": 8, "fitBeats": 8}
+    },
+    {
+      "id": "shadow", "on": "answer", "track": "lace", "pattern": "stairs",
+      "pick": "value", "pan": -0.35, "transpose": -12, "delayBeats": "1/4", "gain": 0.9,
+      "recall": {"from": "touch", "limit": 8, "fitBeats": 4, "order": "reverse"}
+    },
+    {
+      "id": "light", "on": "crest", "track": "rung", "pattern": "stairs",
+      "pick": "value", "pan": 0.45, "transpose": 12, "gain": 0.47,
+      "recall": {"from": "touch", "limit": 8, "fitBeats": 8}
+    },
+    {
+      "id": "mirror", "on": "crest", "track": "breath", "pattern": "reply",
+      "pick": "value", "pan": -0.45, "delayBeats": "1/3", "stretch": 1.5, "gain": 0.81,
+      "recall": {"from": "touch", "limit": 8, "fitBeats": 8}
+    },
+    {
+      "id": "door", "on": "open", "track": "mouth", "pattern": "door",
+      "pan": 0, "gain": 0.73, "stretch": 2
+    }
+  ]
+}

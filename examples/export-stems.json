@@ -1,0 +1,9 @@
+{
+  "mode": "project",
+  "format": "pcm24",
+  "targets": [{"kind": "master"}, {"kind": "tracks"}, {"kind": "buses"}],
+  "markers": [
+    {"id": "arrival", "time": {"unit": "frames", "value": 0}},
+    {"id": "theme", "time": {"unit": "beats", "value": 24}}
+  ]
+}

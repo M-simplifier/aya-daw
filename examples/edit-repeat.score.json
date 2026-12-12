@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "four-answers",
+  "title": "Four Answers",
+  "tempo": 112,
+  "beatsPerBar": 4,
+  "bars": 4,
+  "masterGain": 0.65,
+  "tracks": [
+    {"id": "signal", "name": "Signal", "instrument": "pluck", "gain": 0.65, "pan": -0.15},
+    {"id": "answer", "name": "Answer", "instrument": "bell", "gain": 0.48, "pan": 0.35}
+  ],
+  "patterns": [
+    {"id": "tower", "length": 4, "generator": {
+      "kind": "arpeggio", "steps": 4, "pulses": 4, "rotation": 0, "root": 60,
+      "octaves": 1, "gate": 0.75, "seed": 5, "degrees": [0,2,5,4], "velocity": 0.8
+    }}
+  ],
+  "clips": [
+    {"track": "signal", "pattern": "tower", "at": 0, "length": 12},
+    {"track": "answer", "pattern": "tower", "at": 12, "transpose": 12}
+  ]
+}

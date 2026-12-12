@@ -150,7 +150,7 @@ async function checkMotifs(schema, scratch) {
     [value => {value.patterns[0].motif.velocities = [1];}, 'parse', /velocities.*per cell/],
     [value => {value.patterns[2].motif.velocities[1] = -0.1;}, 'parse', /velocities\[1\]/],
     [value => {value.patterns[0].motif.gate = [4, 3];}, 'parse', /gate.*at most 1/],
-    [value => {value.patterns[0].motif.gate = 0.0000001;}, 'subsample-note', /1サンプル未満/],
+    [value => {value.patterns[0].motif.gate = 0.0000001;}, 'subsample-note', /同じサンプル位置/],
     [value => {value.patterns[0].motif.swing = [1, 0];}, 'parse', /swing\[1\]/],
     [value => {value.patterns[0].motif.rotateCells = 0.5;}, 'parse', /rotateCells/],
     [value => {value.patterns[0].motif.pulses = [2];}, 'parse', /motif\.pulses.*Unknown/],
@@ -292,7 +292,7 @@ try {
       value.tracks.pop();
       value.clips.pop();
       value.tracks[0].automation[0].points = [[0, 0], [0.00000001, 0.4]];
-    }, 'audio-capacity', /strictly increasing/],
+    }, 'subsample-automation', /同じサンプル位置/],
     [() => {}, 'io', /短い音\.wav/],
   ]) {
     const invalid = structuredClone(score);

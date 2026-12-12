@@ -2,19 +2,28 @@
 module Main (main) where
 
 import qualified Aya.Audio as Audio
-import Aya.Compile (Compilation, compileProject, compiledProject, compiledResolved, resolvedNotes)
-import Aya.EnginePlan (assetFromWave, toAudioPlan)
+import qualified Aya.Analysis as Analysis
+import Aya.Compile (Compilation, compiledProject, compiledResolved, compiledTimeline, compiledBusIds, resolvedNotes)
+import qualified Aya.Conductor as Clock
+import qualified Aya.Edit as Edit
+import Aya.EnginePlan (assetFromWave)
+import qualified Aya.Export as Export
+import qualified Aya.Performance as Performance
+import qualified Aya.Plugin.Clap as Clap
 import Aya.Project
+import qualified Aya.Session as Session
 import Control.Monad (when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
-import Data.Aeson (FromJSON, Value, eitherDecodeStrict', encode, object, (.=))
+import Data.Aeson (FromJSON, Value, eitherDecodeStrict', encode, object, toJSON, (.=))
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Version (showVersion)
 import qualified Paths_aya as Build
+import qualified Mcp
 import Score
 import System.Directory (canonicalizePath, createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs)
@@ -35,10 +44,26 @@ main = do
     ["--help"] -> putStr usage
     ["--version"] -> putStrLn (showVersion Build.version)
     ["schema"] -> printJSON stdout scoreSchema
+    ["schema", topic] -> case lookup topic schemas of
+      Nothing -> printFailure 2 (problem "topic" "unknown-schema" "Choose a schema listed by aya-score help.")
+      Just schema -> printJSON stdout schema
+    ["capabilities"] -> printJSON stdout capabilities
     ["build", input, output] -> run (build input output)
     ["inspect", input] -> run (inspect input)
     ["render", input, output] -> run (render input output)
     ["contour", input] -> run (contour input)
+    ["query", input, scope] -> run (query input scope)
+    ["propose", input, request] -> run (propose input request)
+    ["apply", input, request, out] -> run (apply input request out)
+    ["preview", input, request, settings, out] -> run (preview input request settings out)
+    ["perform", input, rules, events, out] -> run (perform input rules events out)
+    ["export", input, settings, out] -> run (loadProject input >>= export settings out)
+    ["analyze", input] -> run (analyze input Nothing)
+    ["analyze", input, reference] -> run (analyze input (Just reference))
+    ["master", input, settings, out] -> run (master input settings out)
+    ["mcp", input, workspace] -> Mcp.serve input workspace >>= either (printFailure 1) pure
+    ["clap", "help"] -> putStr (unlines Clap.clapHelp)
+    "clap":args -> run (ExceptT (Clap.clapCommand args))
     _ -> printFailure 2 (problem "command" "usage" "Run aya-score help for command syntax.")
   where
     run action = runExceptT action >>= either (printFailure 1) (printJSON stdout)
@@ -52,6 +77,38 @@ usage = unlines
   , "  aya-score inspect PROJECT.aya            Validate the project and count its notes"
   , "  aya-score render PROJECT.aya OUTPUT.wav   Render the complete mix using Aya audio"
   , "  aya-score contour INPUT.json              Choose a melody from per-note pitch candidates"
+  , ""
+  , "  aya-score capabilities                    List tools and units as JSON"
+  , "  aya-score schema score|edit|perform|export|master"
+  , "  aya-score query PROJECT.aya SCOPE.json"
+  , "  aya-score propose PROJECT.aya EDIT.json"
+  , "  aya-score preview PROJECT.aya EDIT.json EXPORT.json NEW_DIR"
+  , "  aya-score apply PROJECT.aya PROPOSAL.json OUT.aya"
+  , "  aya-score perform BASE.aya RULES.json EVENTS.json OUT.aya"
+  , "  aya-score export PROJECT.aya EXPORT.json NEW_DIR"
+  , "  aya-score analyze INPUT.wav [REFERENCE.wav]"
+  , "  aya-score master INPUT.wav MASTER.json OUT.wav"
+  , "  aya-score mcp PROJECT.aya NEW_WORK_DIR    Serve an isolated editing session via stdio"
+  , "  aya-score clap help                       Use a trusted CLAP effect offline"
+  , ""
+  , "Write a proposal to a JSON file and pass it to apply. Export writes a new directory."
+  ]
+
+schemas :: [(String,Value)]
+schemas =
+  [ ("score",scoreSchema), ("edit",Edit.editSchema), ("perform",Performance.performSchema)
+  , ("export",Export.exportSchema), ("master",Analysis.masterRequestSchema) ]
+
+capabilities :: Value
+capabilities = object
+  [ "version" .= showVersion Build.version, "schemas" .= map fst schemas
+  , "commands" .= [drop 12 line | line <- lines usage, take 12 line == "  aya-score "]
+  , "audio" .= object ["sampleRate" .= Audio.sampleRate, "channels" .= (2 :: Int)]
+  , "musicalTime" .= ("zero-based quarter notes, half-open ranges" :: Text)
+  , "instruments" .= map fst instrumentNames
+  , "project" .= object ["version" .= (1 :: Int), "optional" .=
+      (["mixer","conductor","silenceFrame","clips[].edits"] :: [Text])]
+  , "errors" .= ("stderr JSON {errors:[{path,code,message}],truncated}, non-zero exit" :: Text)
   ]
 
 build :: FilePath -> FilePath -> CommandIO Value
@@ -60,10 +117,13 @@ build input output = do
   let assetPaths = [(source, takeDirectory input </> sourceFile source) | source <- assetSources]
   ensureDistinct output (input : map snd assetPaths)
   assets <- loadAssets 180000000 [] assetPaths
-  (compilation, plan) <- compileAndPlan shell {projectAssets = assets}
-  withOutput output $ \staged ->
-    fileIO "output" (LBS.writeFile staged (encode (ProjectFile (compiledProject compilation))))
+  (compilation, plan) <- liftValidation (Session.prepare shell {projectAssets = assets})
+  saveProject output compilation
   pure (projectSummary output compilation plan)
+
+saveProject :: FilePath -> Compilation -> CommandIO ()
+saveProject output compilation = withOutput output $ \staged ->
+  fileIO "output" (LBS.writeFile staged (encode (ProjectFile (compiledProject compilation))))
 
 inspect :: FilePath -> CommandIO Value
 inspect input = do
@@ -90,16 +150,77 @@ render input output = do
     , "peak" .= Audio.renderPeak report, "clippedSamples" .= Audio.renderClippedSamples report
     ]
 
-loadProject :: FilePath -> CommandIO (Compilation, Audio.AudioPlan)
-loadProject input = do
+readProject :: FilePath -> CommandIO Project
+readProject input = do
   ProjectFile project <- readJSON "project" (192 * mebibyte) input
-  compileAndPlan project
+  pure project
 
-compileAndPlan :: Project -> CommandIO (Compilation, Audio.AudioPlan)
-compileAndPlan project = liftValidation $ do
-  compilation <- compileProject project
-  plan <- toAudioPlan compilation
-  pure (compilation, plan)
+loadProject :: FilePath -> CommandIO Session.Prepared
+loadProject input = readProject input >>= liftValidation . Session.prepare
+
+query :: FilePath -> FilePath -> CommandIO Value
+query input path = do
+  project <- readProject input
+  scope <- readJSON "scope" mebibyte path
+  liftValidation (Edit.query project scope)
+
+editWith :: (Project -> Value -> Either [DomainError] (Compilation, Value))
+         -> FilePath -> FilePath -> CommandIO (Session.Prepared, Value)
+editWith edit input path = do
+  project <- readProject input
+  request <- readJSON "edit" (16 * mebibyte) path
+  liftValidation (Session.prepareEdit edit project request)
+
+propose :: FilePath -> FilePath -> CommandIO Value
+propose input path = snd <$> editWith Edit.propose input path
+
+apply :: FilePath -> FilePath -> FilePath -> CommandIO Value
+apply input path output = do
+  ensureDistinct output [input,path]
+  ((compilation,plan),report) <- editWith Edit.apply input path
+  saveProject output compilation
+  pure (object ["summary" .= projectSummary output compilation plan, "report" .= report])
+
+preview :: FilePath -> FilePath -> FilePath -> FilePath -> CommandIO Value
+preview input path settings output = do
+  (prepared,report) <- editWith Edit.propose input path
+  manifest <- export settings output prepared
+  pure (object ["manifest" .= manifest, "proposal" .= report])
+
+perform :: FilePath -> FilePath -> FilePath -> FilePath -> CommandIO Value
+perform input rulesPath eventsPath output = do
+  ensureDistinct output [input,rulesPath,eventsPath]
+  project <- readProject input
+  rules <- readJSON "rules" (4 * mebibyte) rulesPath
+  events <- readJSON "events" (16 * mebibyte) eventsPath
+  ((compilation,plan),report) <- liftValidation (Session.preparePerformance project rules events)
+  saveProject output compilation
+  pure (object ["summary" .= projectSummary output compilation plan, "report" .= report])
+
+export :: FilePath -> FilePath -> Session.Prepared -> CommandIO Value
+export settings output (compilation,plan) = do
+  request <- readJSON "export" mebibyte settings
+  fileIO "output" (Export.exportBundle output compilation plan request) >>= liftValidation
+
+readAudio :: FilePath -> CommandIO Audio.PCM
+readAudio path = fileIO "audio" (Analysis.readAnalysisWave path) >>= analysisResult
+
+analysisResult :: Either Analysis.AnalysisError a -> CommandIO a
+analysisResult = liftValidation . first Analysis.analysisErrors
+
+analyze :: FilePath -> Maybe FilePath -> CommandIO Value
+analyze input reference = do
+  pcm <- readAudio input
+  background <- traverse readAudio reference
+  toJSON <$> analysisResult (Analysis.analyzeWave pcm background)
+
+master :: FilePath -> FilePath -> FilePath -> CommandIO Value
+master input settings output = do
+  ensureDistinct output [input,settings]
+  request <- readJSON "master" mebibyte settings
+  pcm <- readAudio input
+  report <- fileIO "output" (Analysis.masterWave request pcm output)
+  toJSON <$> analysisResult report
 
 projectSummary :: FilePath -> Compilation -> Audio.AudioPlan -> Value
 projectSummary path compilation plan = object
@@ -112,9 +233,18 @@ projectSummary path compilation plan = object
   , "authoredNotes" .= sum (map (length . patternNotes) patterns)
   , "resolvedNotes" .= length (resolvedNotes (compiledResolved compilation))
   , "trackDetails" .= map trackDetails tracks
+  , "lengthFrames" .= Audio.planLengthFrames plan, "sampleRate" .= Audio.sampleRate
+  , "buses" .= compiledBusIds compilation, "silenceFrame" .= projectSilenceFrame project
+  , "tempos" .= [object ["beat" .= Clock.timeRationalJSON b, "bpm" .= Clock.timeRationalJSON bpm]
+                  | (b,bpm) <- Clock.timelineTempos timeline]
+  , "markers" .= [object ["name" .= Clock.resolvedMarkerName m, "frame" .= Clock.resolvedMarkerFrame m
+                          , "beat" .= Clock.timeRationalJSON (Clock.resolvedMarkerBeat m)
+                          , "seconds" .= Clock.timeRationalJSON (Clock.resolvedMarkerSeconds m)]
+                  | m <- Clock.timelineMarkers timeline]
   ]
   where
     project = compiledProject compilation
+    timeline = compiledTimeline compilation
     meter = projectBeatsPerBar project
     lengthBeats = beats (projectLengthBeats project)
     tracks = projectTracks project

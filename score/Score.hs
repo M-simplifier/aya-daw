@@ -2,6 +2,8 @@
 module Score (Score(..), AssetSource(..), ProjectFile(..), ContourInput, solveContour, scoreSchema) where
 
 import Aya.Project
+import Aya.Conductor (emptyConductor)
+import Aya.Mix (defaultMixer, parseMixer)
 import Control.Monad (unless, when)
 import Data.Aeson
 import qualified Data.Aeson.KeyMap as Keys
@@ -129,14 +131,17 @@ instance FromJSON Score where
     version <- fields .: "version"
     unless (version == (1 :: Int)) (fail "Supported score version is 1" <?> Key "version")
     meter <- fields .: "beatsPerBar"
-    unless (meter == (4 :: Int)) (fail "Score version 1 uses 4 beats per bar" <?> Key "beatsPerBar")
+    unless (meter >= (1 :: Int) && meter <= 16) (fail "Expected 1 to 16 beats per bar" <?> Key "beatsPerBar")
     bars <- fields .: "bars"
     unless (bars >= (1 :: Int) && bars <= 1024) (fail "Expected 1 to 1024 bars" <?> Key "bars")
     ident <- fields .: "id"
     title <- fields .: "title"
     tempo <- fieldWith fields "tempo" finiteNumber
     master <- fieldWith fields "masterGain" finiteNumber
-    tracks <- fieldWith fields "tracks" (items "tracks" 32 (const parseTrack))
+    tracks <- fieldWith fields "tracks" (items "tracks" 64 (const parseTrack))
+    conductor <- fields .:! "conductor" .!= emptyConductor
+    mixer <- fromMaybe defaultMixer <$> optionalWith fields "mixer" parseMixer
+    silence <- fields .:! "silenceFrame"
     patterns <- fieldWith fields "patterns" (items "patterns" 256 parsePattern)
     assets <- fromMaybe [] <$> optionalWith fields "assets" (items "assets" 32 (const parseAsset))
     let lengthBeats = fromIntegral (bars * meter)
@@ -153,11 +158,14 @@ instance FromJSON Score where
       { projectId = ident, projectName = title, projectTempo = tempo
       , projectBeatsPerBar = meter, projectLengthBeats = lengthBeats, projectMasterGain = master
       , projectLoop = Loop False 0 lengthBeats
+      , projectConductor = conductor, projectMixer = mixer, projectSilenceFrame = silence
       , projectTracks = tracks, projectPatterns = map assignPatternNotes patterns, projectClips = clips
       } assets
 
 scoreKeys, trackKeys, assetKeys, patternKeys, clipKeys, patchKeys, generatorKeys, transformKeys, automationKeys :: [Key]
-scoreKeys = ["version","title","id","tempo","bars","beatsPerBar","masterGain","tracks","assets","patterns","clips"]
+scoreKeys = ["version","title","id","tempo","bars","beatsPerBar","masterGain","tracks","patterns","clips"] ++ optionalScoreKeys
+optionalScoreKeys :: [Key]
+optionalScoreKeys = ["assets","conductor","mixer","silenceFrame"]
 trackKeys = ["id","name","instrument","gain","pan","color","asset","patch","automation"]
 assetKeys = ["id","file","name"]
 patternKeys = ["id","name","length","notes","generator","motif","transforms"]
@@ -410,9 +418,17 @@ scoreSchema :: Value
 scoreSchema = object
   [ "version" .= (1 :: Int)
   , "commands" .= (["build SCORE.json OUTPUT.aya","inspect PROJECT.aya","render PROJECT.aya OUTPUT.wav",
-                    "contour INPUT.json"] :: [Text])
+                    "contour INPUT.json","capabilities","schema edit","schema export","schema perform","schema master"] :: [Text])
+  , "conductorExample" .= object
+      [ "anchors" .= [object ["beat" .= (2 :: Int), "seconds" .= (1.2 :: Double)]]
+      , "markers" .= [object ["name" .= ("Up" :: Text), "beat" .= (2 :: Int)]] ]
+  , "mixerExample" .= object
+      ["master" .= [object ["type" .= ("limiter" :: Text),"ceilingDb" .= (-1 :: Int)]]]
+  , "limits" .= object ["tracks" .= (64 :: Int), "beatsPerBar" .= ([1,16] :: [Int])
+      , "patterns" .= (256 :: Int), "maxPatternNotes" .= (32768 :: Int)
+      , "maxResolvedNotes" .= (131072 :: Int), "beats" .= (4096 :: Int)]
   , "required" .= object
-      [ "score" .= filter (/= "assets") scoreKeys
+      [ "score" .= filter (`notElem` optionalScoreKeys) scoreKeys
       , "track" .= take 5 trackKeys, "asset" .= take 2 assetKeys
       , "pattern" .= ["id" :: Text,"length"], "clip" .= take 3 clipKeys
       , "generator" .= generatorKeys, "transform" .= transformKeys, "automation" .= automationKeys
@@ -420,7 +436,7 @@ scoreSchema = object
       , "contour" .= ["phrases" :: Text], "stress" .= stressKeys
       ]
   , "optional" .= object
-      [ "score" .= ["assets" :: Text], "track" .= drop 5 trackKeys, "asset" .= ["name" :: Text]
+      [ "score" .= optionalScoreKeys, "track" .= drop 5 trackKeys, "asset" .= ["name" :: Text]
       , "pattern" .= filter (`notElem` ["id","length"]) patternKeys, "clip" .= drop 3 clipKeys
       , "patch" .= patchKeys, "synth" .= synthKeys, "oscillator" .= oscillatorKeys, "motif" .= motifOptional
       ]

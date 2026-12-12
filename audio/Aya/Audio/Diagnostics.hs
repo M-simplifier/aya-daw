@@ -6,12 +6,16 @@ import Aya.Audio.Types
 import Aya.Audio.Plan
 import Aya.Audio.Kernel
 import Aya.Audio.Reference
+import Aya.Audio.Stream
+import Aya.Audio.Layout (sharedTrackCount, sharedBusCount, sharedTrackPeaks, sharedBusPeaks)
+import qualified Aya.Audio.Mix as Mix
 import qualified Aya.Audio.Native as Native
 import Aya.Audio.Wave
 import Control.Concurrent (runInBoundThread)
 import Control.Exception (bracket,finally)
 import Control.Monad (forM_,when,unless)
 import Data.Int (Int32)
+import Data.IORef (newIORef, modifyIORef', readIORef)
 import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Builder as Builder
 import qualified Data.ByteString.Lazy as Lazy
@@ -19,7 +23,7 @@ import Data.Word (Word8)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Vector.Storable as Vector
-import Foreign (Ptr, mallocBytes, mallocArray, free, plusPtr, peekArray, peekElemOff, nullPtr, alloca, peek, fillBytes, copyBytes)
+import Foreign (Ptr, mallocBytes, mallocArray, free, plusPtr, peekArray, peekElemOff, peekByteOff, nullPtr, alloca, peek, fillBytes, copyBytes)
 import GHC.Conc (getAllocationCounter)
 import System.FilePath ((</>))
 import System.IO (withBinaryFile,IOMode(WriteMode))
@@ -130,10 +134,13 @@ kernelChecks = do
   assert "257 overlapping voices rejected before replacement" (isLeft (validateAudioPlan oversized))
   assert "NaN rejected" (isLeft (validateAudioPlan (fixturePlan {planMasterGain=0/0})))
   deterministicPartitionCheck
+  streamChecks
+  scheduleChecks
+  tempoChecks
   wobbleChecks
   synthChecks
   waveChecks
-  pure "live_move/shorten/delete/pitch/keyup/panic/seek/loop/capacity/partition=pass"
+  pure "live_move/shorten/delete/pitch/keyup/panic/seek/loop/capacity/partition/stream/tempo/meters=pass"
   where isLeft (Left _) = True
         isLeft _ = False
 
@@ -202,6 +209,7 @@ deterministicPartitionCheck = do
       processBlock runtime plan partitioned 4096
       after <- getAllocationCounter
       putStrLn ("all_instruments_automation_4096_frame_allocation_bytes=" ++ show (before-after))
+      assert "all instruments have bounded block entry allocation" (before-after <= 512)
     withRuntime $ \runtime -> do
       installPlan runtime plan; applyCommand runtime plan 1 0 0 0 0 0
       let walk !offset sizes
@@ -216,6 +224,152 @@ deterministicPartitionCheck = do
     first <- peekArray (count*2) whole
     second <- peekArray (count*2) partitioned
     assert "all instruments, PCM pitch, automation and delay are block-partition deterministic" (first == second && any (/=0) first && all (\value -> not (isNaN value || isInfinite value)) first)
+
+-- Retain the blocks deliberately. A stream backed by a single overwritten
+-- buffer can appear correct to a sink that reads everything immediately.
+collect :: AudioPlan -> Frame -> Frame -> [RenderTarget] -> IO [Vector.Vector Float]
+collect source start end targets = do
+  blocks <- newIORef (start,[])
+  result <- streamAudio source start end targets $ \frame channels -> do
+    (expected,_) <- readIORef blocks
+    let count = case channels of
+          (_,samples):_ -> Vector.length samples
+          [] -> 0
+    assert "stream order, absolute offsets and stereo lengths"
+      (frame == expected && map fst channels == targets && even count && count > 0 && count <= 8192
+        && all ((==count) . Vector.length . snd) channels)
+    modifyIORef' blocks (\(_,acc) -> (frame + fromIntegral (count `quot` 2),channels:acc))
+  either (fail . show) pure result
+  (position,reverseBlocks) <- readIORef blocks
+  assert "stream delivered exactly [start,end)" (position == end)
+  pure [Vector.concat [v | block <- reverse reverseBlocks, (name,v) <- block, name == target] | target <- targets]
+
+streamChecks :: IO ()
+streamChecks = do
+  let strip = (Mix.defaultStrip "voice") {Mix.stripOutput="music",Mix.stripInserts=[Mix.Insert Nothing False (Mix.Saturator 6 0.5)]}
+      bus = (Mix.defaultStrip "music") {Mix.stripGain=0.5}
+      voice = fixtureTrack {trackPatch=defaultPatch {patchAttack=0.001,patchRelease=0.01,patchDelaySend=0.8,
+                patchDelayBeats=0.125,patchDelayFeedback=0.6}}
+      source = fixturePlan
+        { planLoop=Just (137,911), planLengthFrames=12000, planMasterGain=0.5
+        , planTracks=[voice,fixtureTrack {trackId="unused"}]
+        , planNotes=[fixtureNote {noteDurationFrames=600}]
+        , planMixer=Mix.Mixer [strip] [bus] [] }
+      targets = [BusStem "music",Master,TrackStem "unused",TrackStem "voice",RawMaster]
+  full <- collect source 0 12000 targets
+  [busOut,master,silent,trackOut,raw] <- pure full
+  assert "one-pass post-insert stems feed the bus and master"
+    (Vector.all (==0) silent && Vector.any (/=0) trackOut && busOut == Vector.map (*0.5) trackOut
+      && Vector.drop 256 raw == Vector.drop 256 (Vector.map (*0.5) busOut) && master == raw)
+  region <- collect source 2791 8999 targets
+  assert "history, non-looping bounce and held blocks survive an irregular cut"
+    (region == map (Vector.slice (2791*2) ((8999-2791)*2)) full
+      && Vector.any (/=0) (Vector.slice (3000*2) 512 master))
+  -- At the start of this range the instrument has ended. A fresh chase
+  -- would see no voice, losing the ping-pong return asserted above.
+  let stopped = source {planSilenceFrame=Just 3359}
+  cut <- collect stopped 2800 9191 targets
+  assert "explicit final cue silences every target exactly and excludes the tail"
+    (renderLength stopped == 12000 && renderLength source > 12000 &&
+     all (Vector.all (==0) . Vector.drop ((3359-2800)*2)) cut &&
+     any (Vector.any (/=0) . Vector.take ((3359-2800)*2)) cut)
+  let loud = fixturePlan
+        { planTracks=[voice {trackGain=4}],planMasterGain=2
+        , planNotes=[fixtureNote {noteId=Text.pack (show i)} | i <- [1::Int ..12]] }
+  [unclipped,clipped] <- collect loud 0 921 [RawMaster,Master]
+  assert "raw master preserves overload before the device safety clip"
+    (Vector.any ((>1) . abs) unclipped && clipped == Vector.map (max (-1) . min 1) unclipped)
+  forM_ [(-1,1,[Master]),(4,4,[Master]),(0,12001,[Master]),(0,1,[]),(0,1,[Master,Master]),
+         (0,1,[TrackStem "missing"]),(0,1,[BusStem "missing"])] $ \(start,end,outputs) -> do
+    result <- streamAudio stopped start end outputs (\_ _ -> fail "invalid stream reached sink")
+    assert "invalid range or stem rejected before callback" (case result of Left _ -> True; _ -> False)
+  withPlan (source {planLoop=Nothing}) $ \plan -> withRuntime $ \runtime ->
+    bracket (mallocArray 24000) free $ \buffer -> bracket (mallocBytes Native.headerBytes) free $ \page -> do
+      installPlan runtime plan
+      applyCommand runtime plan 1 0 0 0 0 0
+      processBlock runtime plan buffer 256
+      before <- getAllocationCounter
+      processBlock runtime plan (buffer `plusPtr` (256*8)) (12000-256)
+      after <- getAllocationCounter
+      assert "routed render stays within block allocation budget" (before-after <= 512)
+      whole <- Vector.generateM 24000 (peekElemOff buffer)
+      assert "stream master equals device kernel with an inserted bus" (master == whole)
+      publishMeters runtime page
+      n <- peekByteOff page sharedTrackCount :: IO Int32
+      b <- peekByteOff page sharedBusCount :: IO Int32
+      level <- peekByteOff page sharedTrackPeaks :: IO Float
+      empty <- peekByteOff page (sharedTrackPeaks+8) :: IO Float
+      returnLevel <- peekByteOff page sharedBusPeaks :: IO Float
+      assert "shared meters preserve strip order and linear units" (n==2 && b==1 && level>0 && empty==0 && returnLevel==0.5*level)
+
+scheduleChecks :: IO ()
+scheduleChecks = do
+  let short = fixtureTrack {trackPatch=defaultPatch {patchAttack=0.001,patchRelease=0.005,patchDelaySend=0}}
+      chord frame = [AudioNote (Text.pack (show (frame,index))) "voice" frame 240 440 0.1 | index <- [1..maxSongVoices]]
+      pair = fixturePlan {planTracks=[short],planNotes=chord 0 ++ chord 480}
+  withPlan pair $ \plan -> withRuntime $ \runtime -> bracket (mallocArray 2000) free $ \buffer -> do
+    installPlan runtime plan
+    applyCommand runtime plan 1 0 0 0 0 0
+    processBlock runtime plan buffer 481
+    lost <- runtimeOverflows runtime
+    active <- mapM (voiceSnapshot runtime . stableId . noteId) (chord 480)
+    assert "256 releases end on the exact frame that 256 new notes begin"
+      (lost == 0 && all (maybe False ((==1) . snapshotAge)) active)
+  let replacement = fixturePlan {planTracks=[short {trackId="new"}], planNotes=[]}
+  withPlan fixturePlan $ \old -> withPlan replacement $ \new ->
+    withRuntime $ \runtime -> bracket (mallocArray 1024) free $ \buffer -> do
+      installPlan runtime old
+      applyCommand runtime old 1 0 0 0 0 0
+      applyCommand runtime old 8 (stableId "voice") 220 0.7 0 (stableId "key")
+      processBlock runtime old buffer 351
+      installPlan runtime new
+      gone <- mapM (voiceSnapshot runtime . stableId) ["held","key"]
+      assert "reusing a retired track slot cannot inherit a held key or note" (gone == [Nothing,Nothing])
+  let destination instrument = fixturePlan {planTracks=[short {trackId="new",trackInstrument=instrument}],
+                                           planNotes=[fixtureNote {noteTrackId="new"}]}
+  withPlan (fixturePlan {planTracks=[short {trackInstrument=Choir}]}) $ \old ->
+    withPlan (destination Synth) $ \new ->
+      withRuntime $ \runtime -> bracket (mallocArray 1024) free $ \buffer -> do
+        installPlan runtime old
+        applyCommand runtime old 1 0 0 0 0 0
+        processBlock runtime old buffer 317
+        installPlan runtime new
+        processBlock runtime new buffer 512
+        held <- voiceSnapshot runtime (stableId "held")
+        sound <- peekArray 1024 buffer
+        assert "a moved note keeps its age and safely switches oscillator storage"
+          (maybe False ((==829) . snapshotAge) held && any (/=0) sound && all (\x -> abs x <= 1) sound)
+
+tempoChecks :: IO ()
+tempoChecks = do
+  let timed = fixturePlan
+        { planTempoEvents=[(0,60),(1003,180),(1507,90)]
+        , planTracks=[fixtureTrack {trackInstrument=Wobble,
+                       trackAutomation=[Automation WobbleRate [(0,1),(2000,3)]]}] }
+      cycles a b bpm = fromIntegral (b-a) * bpm * (1 + fromIntegral (a+b)/2000) / (60*48000)
+      expected = cycles (320::Frame) 1003 60 + cycles (1003::Frame) 1507 180 + cycles (1507::Frame) 1738 90
+  withPlan timed $ \plan -> do
+    let track = trackAt plan 0
+    area <- automationIntegral plan track 320 1738 0
+    atEdge <- automationValue plan track WobbleRate 1003 0
+    beforeEdge <- automationValue plan track WobbleRate 1002 0
+    assert "beat-rate integral crosses off-grid tempo steps without ramping BPM"
+      (abs (expected-area) < 1e-13 && abs (atEdge-2.003*180/(60*48000)) < 1e-15 &&
+       abs (beforeEdge-2.002*60/(60*48000)) < 1e-15)
+  let bad events = case validateAudioPlan (timed {planTempoEvents=events}) of Left _ -> True; _ -> False
+  assert "tempo edge ordering and bounds are checked"
+    (all bad [[(7,90),(7,100)],[(20,120),(8,90)],[(10,0)],[(8,0/0)],[(48001,150)]])
+  let slow = timed {planTracks=[fixtureTrack {trackPatch=defaultPatch {patchDelayBeats=5}}]}
+  assert "a slow tempo cannot overrun the delay ring" (case validateAudioPlan slow of Left _ -> True; _ -> False)
+  let carrier rate = fixtureTrack {trackInstrument=Wobble,
+        trackPatch=defaultPatch {patchWobbleRate=rate,patchDelaySend=0}}
+      onEdge = fixturePlan {planTracks=[carrier 1],planNotes=[fixtureNote {noteStartFrame=1003}],
+                            planTempoEvents=[(1003,240)]}
+      fixed = onEdge {planTracks=[carrier 2],planTempoEvents=[]}
+  [changed] <- collect onEdge 997 12000 [Master]
+  [constant] <- collect fixed 997 12000 [Master]
+  assert "a note starting on an off-grid BPM edge immediately uses the outgoing tempo"
+    (changed == constant && Vector.any (/=0) changed)
 
 wobbleChecks :: IO ()
 wobbleChecks = do

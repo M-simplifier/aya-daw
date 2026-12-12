@@ -6,12 +6,16 @@ module Aya.Audio
   ( module Aya.Audio.Types, Engine, startEngine, closeEngine, setPlan
   , sendTransport, readEngineStatus, audition, auditionKey, releaseAudition, panic
   , runAudioWorker, validateAudioPlan, decodeWave, renderWav
+  , RenderTarget(..), streamAudio, renderLength
   , runAudioSelfTest, runAudioDeviceTest
   ) where
 
 import Aya.Audio.Types
 import Aya.Audio.Plan
 import Aya.Audio.Kernel
+import Aya.Audio.Stream
+import Aya.Audio.Layout (sharedMessage,sharedMessageBytes,sharedTrackPeaks,sharedBusPeaks,sharedTrackCount,sharedBusCount)
+import Aya.Audio.Mix (maxMixBuses)
 import qualified Aya.Audio.Native as Native
 import Aya.Audio.Wave
 import Aya.Audio.Reference
@@ -196,21 +200,29 @@ readEngineStatus Engine{shared,child,control} = withMVar control $ \state ->
       clipped <- peekByteOff shared 128
       heartbeat <- peekByteOff shared 104 :: IO Double
       message <- readMessage shared
+      tracks <- readMeters sharedTrackCount sharedTrackPeaks maxTracks
+      buses <- readMeters sharedBusCount sharedBusPeaks maxMixBuses
       now <- Native.clockSeconds
       after <- Native.atomicRead32 (shared `plusPtr` 116)
       if (before /= after || odd before) && remaining > (0 :: Int) then snapshot (remaining-1) else
-        pure (EngineStatus (ready == 1 && alive /= 0 && now-heartbeat < 2) (playing /= 0) frame (fromIntegral rate) (fromIntegral buffer) (realToFrac peakL) (realToFrac peakR) underruns late processed maximumTime overflows clipped message)
+        pure (EngineStatus (ready == 1 && alive /= 0 && now-heartbeat < 2) (playing /= 0) frame (fromIntegral rate) (fromIntegral buffer) (realToFrac peakL) (realToFrac peakR) underruns late processed maximumTime overflows clipped message tracks buses)
+    readMeters countOffset bankOffset capacity = do
+      count <- peekByteOff shared countOffset :: IO Int32
+      let channel offset = realToFrac <$> (peekByteOff shared offset :: IO Float)
+          stereo index = (,) <$> channel (bankOffset+index*8) <*> channel (bankOffset+index*8+4)
+      mapM stereo [0..min capacity (fromIntegral count)-1]
 
 emptyStatus :: EngineStatus
-emptyStatus = EngineStatus False False 0 sampleRate 0 0 0 0 0 0 0 0 0 "Audio engine is closed"
+emptyStatus = EngineStatus False False 0 sampleRate 0 0 0 0 0 0 0 0 0 "Audio engine is closed" [] []
 
 readMessage :: Ptr Word8 -> IO Text
-readMessage shared = Text.pack <$> peekCString (castPtr (shared `plusPtr` 256))
+readMessage shared = Text.pack <$> peekCString (castPtr (shared `plusPtr` sharedMessage))
 
 writeMessage :: Ptr Word8 -> String -> IO ()
 writeMessage shared message = do
-  fillBytes (shared `plusPtr` 256) 0 512
-  withCStringLen (take 500 message) $ \(bytes,count) -> copyBytes (shared `plusPtr` 256) bytes count
+  fillBytes (shared `plusPtr` sharedMessage) 0 sharedMessageBytes
+  withCStringLen (take (sharedMessageBytes-1) message) $ \(bytes,count) ->
+    copyBytes (shared `plusPtr` sharedMessage) bytes (min count (sharedMessageBytes-1))
 
 runAudioWorker :: String -> IO ()
 runAudioWorker name = runInBoundThread $ withCString name Native.mapOpen >>= \mapHandle ->
@@ -312,6 +324,7 @@ publishStatus base runtime device processed late maximumTime duration now = do
   pokeByteOff base 80 processed; pokeByteOff base 88 maximumTime
   pokeByteOff base 96 duration; pokeByteOff base 104 now
   pokeByteOff base 120 overflows; pokeByteOff base 128 clipped
+  publishMeters runtime base
   Native.atomicWrite32 (base `plusPtr` 116) (sequenceNumber+2)
 
 renderWav :: FilePath -> AudioPlan -> Maybe Text -> IO (Either AudioError RenderReport)

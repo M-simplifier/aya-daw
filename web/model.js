@@ -1,10 +1,10 @@
 export const INSTRUMENTS = [
   ['bass', 'ベース'], ['pad', 'パッド'], ['bell', 'ベル'], ['lead', 'リード'],
   ['pluck', 'プラック'], ['kick', 'キック'], ['snare', 'スネア'], ['hat', 'ハット'], ['sample', 'サンプル'],
-  ['wobble', 'グロウル'], ['synth', 'シンセ'],
+  ['wobble', 'グロウル'], ['synth', 'シンセ'], ['choir', '合唱'], ['bowed', '擦弦'], ['glass', '弓奏ガラス'],
 ];
 export const DEFAULT_WOBBLE_RATE = 2;
-export const COLORS = ['#cf9b68', '#73afa7', '#8e9cc1', '#b494bb', '#a6b97b', '#cf857c', '#b8aa79', '#7ca6b7'];
+export const COLORS = ['#79d9cc', '#fcac8a', '#9baafa', '#e2a4de', '#a4cf87', '#f08f9a', '#ecc677', '#81bcf7'];
 export const clone = value => structuredClone(value);
 export const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 export const snap = (value, step) => step > 0 ? Math.round(value / step) * step : value;
@@ -68,30 +68,58 @@ export function resizeClip(project, clipId, length, quantum = 0.25) {
   return editClip(project, clipId, {length: clamp(snap(length, quantum), Math.min(Math.max(quantum, 0.0625), remaining), remaining)});
 }
 
-export function duplicateClip(project, clipId, independent = false) {
+function independentSource(pattern, clip, resolved, suffix) {
+  const edited = clip.edits?.length;
+  const generated = pattern.generator || pattern.transforms?.length;
+  if (edited && generated && !resolved) throw new Error('生成を待ってから独立させてください');
+  const source = edited && generated
+    ? {...pattern, length:resolved.length, generator:null, transforms:[], notes:resolved.notes}
+    : pattern;
+  const copy = {...clone(source), id:uid('pattern'), name:source.name+suffix};
+  const ids = new Map();
+  copy.notes = copy.notes.map(note=>{
+    const id = uid('note');
+    ids.set(note.id,id);
+    return {...note,id};
+  });
+  if (!edited) return {copy,clip};
+  const rekey = id => {
+    const split = id.lastIndexOf('/');
+    const key = ids.get(id.slice(0,split));
+    if (!key) throw new Error('配置だけの変更に対応する音がありません。変更を解除するか、元に戻してください');
+    return key + id.slice(split);
+  };
+  const edits = clip.edits.map(edit=>{
+    if (edit.omit) return {omit:rekey(edit.omit)};
+    if (edit.override) return {override:{...edit.override,id:rekey(edit.override.id)}};
+    return edit;
+  });
+  return {copy,clip:{...clip,edits}};
+}
+
+export function duplicateClip(project, clipId, independent = false, resolved) {
   const original = project.clips.find(c => c.id === clipId);
   if (!original) return {project, clipId: null};
-  let patterns = project.patterns;
+  let patterns = project.patterns, source = original;
   let patternId = original.patternId;
   if (independent) {
     const originalPattern = patterns.find(p => p.id === patternId);
     if (!originalPattern) return {project, clipId: null};
-    const copy = {...clone(originalPattern), id: uid('pattern'), name: `${originalPattern.name} のコピー`};
-    copy.notes = copy.notes.map(note => ({...note, id: uid('note')}));
+    const {copy,clip} = independentSource(originalPattern,original,resolved,' のコピー');
+    source = clip;
     patterns = [...patterns, copy]; patternId = copy.id;
   }
-  const copy = {...original, id: uid('clip'), patternId,
+  const copy = {...source, id: uid('clip'), patternId,
     start: Math.min(original.start + original.length, Math.max(0, project.lengthBeats - original.length))};
   return {project: {...project, patterns, clips: [...project.clips, copy]}, clipId: copy.id};
 }
 
-export function detachClip(project, clipId) {
+export function detachClip(project, clipId, resolved) {
   const clip = project.clips.find(c => c.id === clipId);
   const pattern = project.patterns.find(p => p.id === clip?.patternId);
   if (!pattern) return project;
-  const copy = {...clone(pattern), id: uid('pattern'), name: `${pattern.name}・独立`};
-  copy.notes = copy.notes.map(note => ({...note, id: uid('note')}));
-  return {...project, patterns: [...project.patterns, copy], clips: project.clips.map(c => c.id === clipId ? {...c, patternId: copy.id} : c)};
+  const {copy,clip:source} = independentSource(pattern,clip,resolved,'・独立');
+  return {...project, patterns: [...project.patterns, copy], clips: project.clips.map(c => c.id === clipId ? {...source, patternId: copy.id} : c)};
 }
 
 export function removeTrack(project, trackId) {
@@ -125,6 +153,14 @@ export function resizeNote(project, patternId, noteId, duration, quantum = 0.25)
   if (!pattern || pattern.generator || pattern.transforms.length) return project;
   return editPattern(project, patternId, {notes: pattern.notes.map(n => n.id === noteId
     ? {...n, duration: clamp(snap(duration, quantum), Math.min(Math.max(quantum, 0.03125), pattern.length - n.start), pattern.length - n.start)} : n)});
+}
+
+export function adjustVelocity(project, patternId, noteIds, delta) {
+  const pattern=project.patterns.find(p=>p.id===patternId);
+  if (!pattern || pattern.generator || pattern.transforms.length || !Number.isFinite(delta)) return project;
+  const selected=new Set(noteIds);
+  return editPattern(project,patternId,{notes:pattern.notes.map(n=>selected.has(n.id)
+    ? {...n,velocity:clamp(Number((n.velocity+delta).toFixed(5)),.01,1)} : n)});
 }
 
 export function removeNotes(project, patternId, noteIds) {

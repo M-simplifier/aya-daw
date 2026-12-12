@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "events": [
+    {"name":"ground","marker":"ground"},
+    {"name":"fall","marker":"first fall","value":1,"pan":-0.95},
+    {"name":"touch","beat":4,"value":0.5,"pan":-0.42},
+    {"name":"touch","beat":6,"value":0.5,"pan":0.42},
+    {"name":"touch","beat":8,"value":0.61,"pan":-0.42},
+    {"name":"touch","beat":14,"value":0.76,"pan":0.42},
+    {"name":"touch","beat":18,"value":0.5,"pan":-0.42},
+    {"name":"touch","beat":22,"value":0.32,"pan":0.42},
+    {"name":"touch","beat":24,"value":0.19,"pan":-0.42},
+    {"name":"touch","beat":26,"value":0.03,"pan":0.42},
+    {"name":"fall","marker":"second fall","value":0,"pan":0.95},
+    {"name":"sing","beat":32},
+    {"name":"sing","beat":40},
+    {"name":"answer","beat":44},
+    {"name":"answer","beat":48},
+    {"name":"answer","beat":52},
+    {"name":"sing","beat":56},
+    {"name":"answer","beat":60},
+    {"name":"sing","marker":"roof"},
+    {"name":"crest","marker":"roof"},
+    {"name":"sing","beat":72},
+    {"name":"crest","beat":72},
+    {"name":"open","beat":79},
+    {"name":"blackout","marker":"black"}
+  ]
+}

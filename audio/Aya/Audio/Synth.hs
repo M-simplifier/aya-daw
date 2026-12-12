@@ -8,7 +8,7 @@ import Aya.Audio.Types (Frame, Parameter(..), Waveform(..), sampleRate)
 import Data.Bits ((.&.))
 import Data.Int (Int32)
 import Data.Word (Word8)
-import Foreign (Ptr, peekByteOff, pokeByteOff, plusPtr)
+import Foreign (Ptr, peekByteOff, pokeByteOff)
 
 -- Each voice owns the phases, smoothed controls, filter integrators and the
 -- decimator history. The flat track is immutable until the next plan adoption.
@@ -53,23 +53,22 @@ updateSynthControls plan track state frame = do
     {-# INLINE target #-}
 {-# INLINE updateSynthControls #-}
 
-mixSynth :: Ptr Double -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
+mixSynth :: Ptr Double -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
          -> Frame -> Double -> Double -> Double -> IO ()
-mixSynth !table !plan !track !state !voice !age !frequency !envelope !velocity = do
-  !sample <- renderSynth table plan track state voice age frequency
+mixSynth !table !plan !track !state !scratch !memory !age !frequency !envelope !velocity = do
+  !sample <- renderSynth table plan track state scratch memory age frequency
   let value = sample*envelope*velocity
-  left <- readD state stateMixL
-  right <- readD state stateMixR
-  writeD state stateMixL (left+value)
-  writeD state stateMixR (right+value)
+  left <- readD scratch scratchL
+  right <- readD scratch scratchR
+  writeD scratch scratchL (left+value)
+  writeD scratch scratchR (right+value)
 {-# NOINLINE mixSynth #-}
 
 renderSynth :: Ptr Double
-            -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
+            -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8 -> Ptr Word8
             -> Frame -> Double -> IO Double
-renderSynth !table !plan !track !state !voice !age !frequency = do
-  let !memory = voice `plusPtr` voiceSynth
-      noteStep = frequency / fromIntegral sampleRate
+renderSynth !table !plan !track !state !scratch !memory !age !frequency = do
+  let noteStep = frequency / fromIntegral sampleRate
       sine = sineSample table
   started <- peekByteOff memory synthInitialized :: IO Int32
   let initial = started == 0
@@ -103,7 +102,7 @@ renderSynth !table !plan !track !state !voice !age !frequency = do
   motionStep <- readD state stateWobbleStep
   !motion <- if initial then do
       fallback <- readD track flatWobbleStep
-      onset <- peekByteOff voice voiceOnsetFrame
+      onset <- peekByteOff memory (voiceOnsetFrame-voiceSynth)
       wrapPhase <$> automationIntegral plan track onset (onset+age) fallback
     else readD memory synthMotion
   writeD memory synthMotion (wrapPhase (motion+motionStep))
@@ -122,7 +121,7 @@ renderSynth !table !plan !track !state !voice !age !frequency = do
     bias <- readD track flatSynthBias
     amountFormant <- readD track flatSynthFormant
     vowelDepth <- readD track flatSynthVowelDepth
-    lowPassG <- readD state stateFilterG
+    lowPassG <- readD scratch scratchFilterG
     damping <- readD state stateFilterDamping
     let motionLevel = beatEnvelope skew motion
         pmIndex = min 8 (pmBase + pmDepth*motionLevel)

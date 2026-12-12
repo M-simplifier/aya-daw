@@ -1,0 +1,7 @@
+{
+  "mode": "loop",
+  "format": "pcm24",
+  "range": {"unit": "beats", "start": 16, "end": 32},
+  "loopTail": {"frames": 96000, "fadeFrames": 2400},
+  "targets": [{"kind": "master"}, {"kind": "track", "id": "harmony"}, {"kind": "track", "id": "arp"}]
+}

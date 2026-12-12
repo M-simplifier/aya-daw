@@ -73,10 +73,12 @@ main = do
     , test "wobble rates outside the range and nonfinite values are rejected" $ Right
         (all (isLeft . compileProject . wobbleProject) [0.49,4.01,0/0,1/0])
     , test "malformed WAV is rejected" $ Right (isLeft (assetFromWave (Id "broken") "broken.wav" "RIFF1234bad"))
-    , test "MIDI tempo map preserves real elapsed time" $ do
+    , test "MIDI keeps two beats spanning 120 and 60 BPM, exactly 1.5 seconds" $ do
         (project,_) <- Midi.importMidi "tempo fixture" midiTempoFixture
         compilation <- compileProject project
-        pure (map resolvedDuration (resolvedNotes (compiledResolved compilation)) == [3])
+        plan <- toAudioPlan compilation
+        pure (map resolvedDuration (resolvedNotes (compiledResolved compilation)) == [2]
+              && map Audio.noteDurationFrames (Audio.planNotes plan) == [72000])
     , test "MIDI pitch bend preserves fractional onset pitch" $ do
         compilation <- compileOne [Note (Id "n") 1 0.5 60.25 0.8] []
         (bytes,_) <- Midi.exportMidi compilation

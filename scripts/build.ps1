@@ -30,7 +30,7 @@ try {
   & $ayaTools.Cabal build exe:aya exe:aya-score @ayaCabalArguments -j2
   if ($LASTEXITCODE -ne 0) { throw 'Aya build failed.' }
   if ($Tests) {
-    & $ayaTools.Cabal test model-tests aya-audio:audio-tests @ayaCabalArguments --test-show-details=direct
+    & $ayaTools.Cabal test all @ayaCabalArguments -j2 --test-show-details=direct
     if ($LASTEXITCODE -ne 0) { throw 'Musical model or audio tests failed.' }
   }
   $ayaQueryArguments = @($ayaCabalArguments | Where-Object { $_ -notlike '--disable-response-files' -and $_ -notlike '--ar-options=*' })
@@ -49,6 +49,12 @@ try {
       $ayaImports = & $ayaTools.Inspector --coff-imports $ayaTarget
       if ($LASTEXITCODE -ne 0 -or -not ($ayaImports -match 'Name: libgmp-10\.dll')) { throw "$ayaExecutable does not import replaceable GMP." }
     }
+  }
+  $ayaSong = Join-Path $ayaRoot 'examples\aurora.score.json'
+  if (Test-Path -LiteralPath $ayaSong) {
+    New-Item -ItemType Directory -Path (Join-Path $ayaRoot '.work\demos') -Force | Out-Null
+    & (Join-Path $ayaOutput 'aya-score.exe') build $ayaSong (Join-Path $ayaRoot '.work\demos\aurora.aya') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the editable Aurora example.' }
   }
   Write-Output (Join-Path $ayaOutput 'aya.exe')
 } finally { $env:PATH = $ayaPreviousPath }

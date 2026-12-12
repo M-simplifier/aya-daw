@@ -55,9 +55,9 @@ foreach ($ayaFolder in @('web','examples')) { Get-ChildItem -LiteralPath (Join-P
   Copy-Item -LiteralPath $_.FullName -Destination $ayaTarget -Force
 } }
 foreach ($ayaName in @('launch.ps1','stop.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $ayaName) -Destination (Join-Path $ayaStage 'scripts') -Force }
-Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'audio-*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
-Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter 'developer-guide.*.md' | Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
-foreach ($ayaName in @('INTERFACES.md','score-cli.md','motif-score.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\$ayaName") -Destination (Join-Path $ayaStage 'docs') -Force }
+Get-ChildItem -LiteralPath (Join-Path $ayaRoot 'docs') -File -Filter '*.md' |
+  Where-Object { $_.Name -ne 'PRODUCT.md' } |
+  Copy-Item -Destination (Join-Path $ayaStage 'docs') -Force
 Copy-Item -LiteralPath (Join-Path $ayaRoot "docs\releases\v$ayaPackageVersion.md") -Destination (Join-Path $ayaStage 'docs\releases') -Force
 foreach ($ayaName in @('runtime-lock.json','GMP-REPLACEMENT.md')) { Copy-Item -LiteralPath (Join-Path $ayaRoot ('third-party\'+$ayaName)) -Destination (Join-Path $ayaStage 'third-party') -Force }
 Copy-Item -LiteralPath $ayaRuntime.Source -Destination (Join-Path $ayaStage 'third-party\sources') -Force
@@ -83,6 +83,11 @@ while ($ayaPending.Count -gt 0) {
 }
 & python (Join-Path $PSScriptRoot 'package-licenses.py') (Join-Path $ayaStage 'licenses') --plan (Join-Path $ayaRoot '.work\release-build\cache\plan.json') --cache $ayaTools.Cache --ghc-libdir $ayaTools.GhcLibDir
 if ($LASTEXITCODE -ne 0) { throw 'Could not collect dependency notices.' }
+$clapNotices = Join-Path $ayaStage 'plugins\vendor\clap'
+New-Item -ItemType Directory -Path $clapNotices -Force | Out-Null
+foreach ($notice in @('LICENSE','NOTICE.md')) {
+  Copy-Item -LiteralPath (Join-Path $ayaRoot "plugins\vendor\clap\$notice") -Destination $clapNotices
+}
 $ayaCommit = 'source-archive'
 $ayaSourceModified = $null
 if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -107,14 +112,20 @@ $ayaDemoResult = & $ayaPackagedScore render $ayaDemoProject $ayaDemoWave
 if ($LASTEXITCODE -ne 0) { throw "Could not render the synth example: $ayaDemoResult" }
 $ayaDemoReport = $ayaDemoResult | ConvertFrom-Json
 if ($ayaDemoReport.clippedSamples -ne 0 -or $ayaDemoReport.peak -le 0) { throw 'The example render clipped or was silent.' }
+$aurora = Join-Path $ayaStage 'examples\aurora.aya'
+$ayaReleaseWave = Join-Path $ayaRoot 'dist\aurora.wav'
+$ayaReleaseProject = Join-Path $ayaRoot 'dist\aurora.aya'
+& $ayaPackagedScore build (Join-Path $ayaStage 'examples\aurora.score.json') $aurora
+if ($LASTEXITCODE -ne 0) { throw 'Could not compile Aurora.' }
+$auroraResult = & $ayaPackagedScore render $aurora $ayaReleaseWave
+if ($LASTEXITCODE -ne 0) { throw 'Could not render Aurora.' }
+$auroraReport = $auroraResult | ConvertFrom-Json
+if ($auroraReport.clippedSamples -ne 0 -or $auroraReport.peak -le 0) { throw 'Aurora clipped or was silent.' }
+Copy-Item -LiteralPath $aurora -Destination $ayaReleaseProject -Force
 $ayaZip = Join-Path $ayaRoot 'dist\Aya-Windows-x64.zip'
 Compress-Archive -LiteralPath $ayaStage -DestinationPath $ayaZip -Force
-$ayaReleaseWave = Join-Path $ayaRoot 'dist\Glass-Tides.wav'
-$ayaReleaseProject = Join-Path $ayaRoot 'dist\glass-tides.aya.json'
 $ayaReleaseDemoWave = Join-Path $ayaRoot 'dist\Fold-and-Bronze.wav'
 $ayaReleaseDemoProject = Join-Path $ayaRoot 'dist\fold-and-bronze.aya'
-Copy-Item -LiteralPath (Join-Path $ayaRoot 'site\assets\glass-tides.wav') -Destination $ayaReleaseWave -Force
-Copy-Item -LiteralPath (Join-Path $ayaRoot 'examples\glass-tides.aya.json') -Destination $ayaReleaseProject -Force
 Copy-Item -LiteralPath $ayaDemoWave -Destination $ayaReleaseDemoWave -Force
 Copy-Item -LiteralPath $ayaDemoProject -Destination $ayaReleaseDemoProject -Force
 $ayaChecksums = @()

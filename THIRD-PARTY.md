@@ -4,6 +4,12 @@ Aya's own source and original example project are licensed under [MIT](LICENSE).
 Dependencies retain their own licenses. Saving a project does not relicense its
 imported samples or its composition.
 
+## CLAP
+
+The offline host uses a subset of the official CLAP headers under the
+[MIT license](plugins/vendor/clap/LICENSE). See the [source and version
+notice](plugins/vendor/clap/NOTICE.md). No third-party effect is bundled.
+
 ## Redistributed Windows runtime
 
 The Windows release uses **GNU MP 6.3.0, MSYS2 package 6.3.0-2**, as the separate,

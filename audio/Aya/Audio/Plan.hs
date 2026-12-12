@@ -5,10 +5,13 @@ module Aya.Audio.Plan
   , stableId, maxTracks, maxNotes, maxVoices, maxSongVoices, delayCapacity
   , trackStride, noteStride, sampleStride, planHeaderBytes, noteAt, trackAt
   , planTailFrames, preparedSource, preparedBytes, lookupNote, automationValue, automationIntegral
+  , preparedMixer, mixPlanAt, tempoAt, nextTempoFrame, delayAt
   ) where
 
 import Aya.Audio.Native (slotBytes)
 import Aya.Audio.Layout
+import qualified Aya.Audio.Mix as Mix
+import qualified Aya.Audio.Mix.Runtime as Mix
 import Aya.Audio.Types
 import Control.Monad (forM_, unless, foldM)
 import Data.Bits (xor, (.&.))
@@ -26,27 +29,38 @@ import Foreign (Ptr, plusPtr, castPtr, fillBytes, copyBytes, peekElemOff, pokeEl
 import qualified Data.Vector.Storable as Vector
 
 maxTracks, maxNotes, maxVoices, maxSongVoices, delayCapacity :: Int
-maxTracks = 32
-maxNotes = 32768
+maxTracks = Mix.maxMixTracks
+maxNotes = 131072
 maxSongVoices = 256
 maxVoices = maxSongVoices + 32
 delayCapacity = 4 * sampleRate
 
 trackStride, noteStride, sampleStride, planHeaderBytes, hashCapacity :: Int
-trackStride = 320
+trackStride = flatAutomationRanges + 8*(fromEnum (maxBound :: Parameter)+1)
 noteStride = 48
 sampleStride = 32
-planHeaderBytes = 128
-hashCapacity = 65536
+planHeaderBytes = flatMixBase + Mix.mixPlanBytes
+hashCapacity = maxNotes*2
+
+maxTempoEvents, maxAutomation, maxFlatPoints, tempoStride :: Int
+maxTempoEvents = 8192
+maxAutomation = 262144
+maxFlatPoints = maxAutomation + maxTracks*(maxTempoEvents+1)
+tempoStride = 16
+
+mixPlanAt :: Ptr Word8 -> Ptr Word8
+mixPlanAt plan = plan `plusPtr` flatMixBase
+{-# INLINE mixPlanAt #-}
 
 flatPlanVersion :: Int32
-flatPlanVersion = 3
+flatPlanVersion = 4
 
 automationStride :: Int
 automationStride = 24
 
 data PreparedPlan = PreparedPlan
   { preparedSourceValue :: !AudioPlan
+  , preparedMixerValue :: !Mix.MixPlan
   , sortedNotes :: ![AudioNote]
   , flattenedAutomation :: ![(Frame, Double, Double)]
   , automationRanges :: ![[(Int, Int)]]
@@ -56,12 +70,16 @@ data PreparedPlan = PreparedPlan
   , layoutSamples :: !Int
   , layoutHashes :: !Int
   , layoutIntervals :: !Int
+  , layoutTempos :: !Int
   , layoutPCM :: !Int
   , layoutBytes :: !Int
   }
 
 preparedSource :: PreparedPlan -> AudioPlan
 preparedSource = preparedSourceValue
+
+preparedMixer :: PreparedPlan -> Mix.MixPlan
+preparedMixer = preparedMixerValue
 
 preparedBytes :: PreparedPlan -> Int
 preparedBytes = layoutBytes
@@ -98,15 +116,26 @@ preparePlan source = do
       trackIds = Set.fromList (map trackId tracks)
       sampleIds = Set.fromList (map sampleId samples)
       endLimit = fromIntegral sampleRate * 4 * 60 * 60
+      tempos = planTempoEvents source
+      slowest = minimum (activeTempos source)
   within "Tempo" 20 400 (planTempo source)
   within "Master gain" 0 2 (planMasterGain source)
   require (planLengthFrames source > 0 && planLengthFrames source <= endLimit) "Song length must be positive and at most four hours"
-  require (length tracks <= maxTracks) "Audio capacity is 32 tracks; reduce the track count"
-  require (length notes <= maxNotes) "Audio capacity is 32768 resolved notes; shorten or simplify the arrangement"
+  require (length tracks <= maxTracks) "Audio capacity is 64 tracks; reduce the track count"
+  require (length notes <= maxNotes) "Audio capacity is 131072 resolved notes; shorten or simplify the arrangement"
+  require (length tempos <= maxTempoEvents) "Audio capacity is 8192 tempo changes"
+  require (strictlyIncreasing (map fst tempos)) "Tempo frames must be strictly increasing"
+  forM_ tempos $ \(frame,bpm) -> do
+    require (frame >= 0 && frame <= planLengthFrames source) "Tempo event lies outside the song"
+    within "Tempo event BPM" 20 400 bpm
+  forM_ (planSilenceFrame source) $ \frame ->
+    require (frame >= 0 && frame <= planLengthFrames source) "Silence cue lies outside the song"
   require (length samples <= 32) "Audio capacity is 32 sample assets"
   uniqueIds "Track" (map trackId tracks)
   uniqueIds "Note" (map noteId notes)
   uniqueIds "Sample" (map sampleId samples)
+  mixer <- either (Left . AudioError) Right $
+    Mix.compileMixer [(trackId t, trackMuted t) | t <- tracks] (planMixer source)
   forM_ (planLoop source) $ \(start,end) ->
     require (start >= 0 && end > start && end <= planLengthFrames source) "Loop must be a nonempty interval inside the song"
   forM_ tracks $ \track -> do
@@ -124,7 +153,7 @@ preparePlan source = do
     within "Wobble cycles per quarter note" wobbleRateMin wobbleRateMax (patchWobbleRate patch)
     forM_ (synthPatchRanges (patchSynth patch)) $ \(name,(lo,hi),value) ->
       within ("Synth " <> name) lo hi value
-    require (patchDelayBeats patch * 60 / planTempo source <= 4) "Tempo-synced delay exceeds four seconds; reduce delay beats"
+    require (patchDelayBeats patch * 60 / slowest <= 4) "Tempo-synced delay exceeds four seconds at the slowest tempo; reduce delay beats"
     forM_ (trackSampleId track) $ \identity -> require (Set.member identity sampleIds) "Track refers to a missing sample asset"
     require (trackInstrument track /= Sample || maybe False (`Set.member` sampleIds) (trackSampleId track)) "A sample instrument needs a decoded WAV asset"
     let parameters = map automationParameter (trackAutomation track)
@@ -134,7 +163,7 @@ preparePlan source = do
           parameter = automationParameter lane
           (lo,hi) = parameterRange parameter
       require (supportsParameter (trackInstrument track) parameter) "Automation parameter does not belong to this instrument"
-      require (map fst points == Set.toAscList (Set.fromList (map fst points))) "Automation frames must be strictly increasing"
+      require (strictlyIncreasing (map fst points)) "Automation frames must be strictly increasing"
       forM_ points $ \(frame,value) -> do
         require (frame >= 0 && frame <= planLengthFrames source) "Automation point lies outside the song"
         within ("Automated " <> Text.pack (show parameter)) lo hi value
@@ -156,7 +185,9 @@ preparePlan source = do
       peak = maximum (0 : scanl (\count (_,delta) -> count + delta) 0 groupedOccupancy)
   require (peak <= maxSongVoices) ("Arrangement needs " <> Text.pack (show peak) <> " simultaneous voices including release tails; capacity is 256")
   require (sampleValues <= 24 * 1024 * 1024) "Decoded samples exceed 96 MiB; trim the WAV assets or use shorter material"
-  let lanes track = [maybe [] (laneSamples parameter) (findLane parameter (trackAutomation track)) | parameter <- [minBound .. maxBound]]
+  require (sum [length (automationPoints lane) | track <- tracks, lane <- trackAutomation track] <= maxAutomation)
+    "Audio capacity is 262144 automation points"
+  let lanes track = [laneSamples track parameter (findLane parameter (trackAutomation track)) | parameter <- [minBound .. maxBound]]
       allLanes = map lanes tracks
       (pointCount,ranges) = mapAccumL rangesForTrack 0 allLanes
       points = concat (concat allLanes)
@@ -165,18 +196,29 @@ preparePlan source = do
       samplesOffset = automationOffset + pointCount * automationStride
       hashesOffset = samplesOffset + length samples * sampleStride
       intervalsOffset = hashesOffset + hashCapacity * 4
-      pcmOffset = intervalsOffset + hashCapacity * 8
+      temposOffset = intervalsOffset + hashCapacity * 8
+      pcmOffset = temposOffset + length tempos * tempoStride
       (_,pcmOffsets) = mapAccumL (\offset sample -> (offset + Vector.length (pcmSamples (samplePCM sample)) * 4, offset)) pcmOffset samples
       bytes = pcmOffset + sampleValues * 4
-  require (pointCount <= 65536) "Audio capacity is 65536 automation points"
+  require (pointCount <= maxFlatPoints) "Expanded tempo and automation data exceed the flat plan capacity"
   require (bytes <= slotBytes) "Flat execution plan exceeds 128 MiB; reduce assets or events"
   let orderedNotes = sortOn (\n -> (noteStartFrame n, stableId (noteId n))) notes
   validateHashProbes (map (stableId . noteId) orderedNotes)
-  pure (PreparedPlan source orderedNotes points ranges pcmOffsets notesOffset automationOffset samplesOffset hashesOffset intervalsOffset pcmOffset bytes)
+  pure PreparedPlan
+    { preparedSourceValue = source, preparedMixerValue = mixer, sortedNotes = orderedNotes
+    , flattenedAutomation = points, automationRanges = ranges, sampleOffsets = pcmOffsets
+    , layoutNotes = notesOffset, layoutAutomation = automationOffset, layoutSamples = samplesOffset
+    , layoutHashes = hashesOffset, layoutIntervals = intervalsOffset, layoutTempos = temposOffset
+    , layoutPCM = pcmOffset, layoutBytes = bytes }
   where
-    laneSamples parameter lane
-      | parameter == WobbleRate = integralSamples [(frame, cyclesPerFrame (planTempo source) rate) | (frame,rate) <- automationPoints lane]
-      | otherwise = [(frame,value,0) | (frame,value) <- automationPoints lane]
+    strictlyIncreasing times = and (zipWith (<) times (drop 1 times))
+    laneSamples track parameter lane
+      | parameter == WobbleRate && not (null (planTempoEvents source))
+        && supportsParameter (trackInstrument track) WobbleRate =
+          timedRates source (patchWobbleRate (trackPatch track)) points
+      | parameter == WobbleRate = integralSamples [(frame, cyclesPerFrame (planTempo source) rate) | (frame,rate) <- points]
+      | otherwise = [(frame,value,0) | (frame,value) <- points]
+      where points = maybe [] automationPoints lane
     findLane _ [] = Nothing
     findLane parameter (lane:rest) | automationParameter lane == parameter = Just lane
                                  | otherwise = findLane parameter rest
@@ -186,6 +228,35 @@ preparePlan source = do
 
 cyclesPerFrame :: Double -> Double -> Double
 cyclesPerFrame tempo rate = rate * tempo / (60 * fromIntegral sampleRate)
+
+activeTempos :: AudioPlan -> [Double]
+activeTempos source = case planTempoEvents source of
+  (0,first):rest -> first : map snd rest
+  events -> planTempo source : map snd events
+
+-- Split the rate curve at tempo edges. The value column retains cycles/beat
+-- so a tempo step cannot turn into a linear glide. Each interval's integral
+-- uses the tempo at its left edge, including at a note-on or a seek.
+timedRates :: AudioPlan -> Double -> [(Frame,Double)] -> [(Frame,Double,Double)]
+timedRates source fallback points = case Set.toAscList boundaries of
+  [] -> []
+  first:rest -> walk 0 first (valueAt first) rest
+  where
+    curve = Map.fromDistinctAscList points
+    tempos = Map.fromDistinctAscList (planTempoEvents source)
+    boundaries = Set.insert 0 (Map.keysSet curve <> Map.keysSet tempos)
+    bpmAt frame = maybe (planTempo source) snd (Map.lookupLE frame tempos)
+    valueAt frame = case (Map.lookupLE frame curve,Map.lookupGE frame curve) of
+      (Just (a,x),Just (b,y)) | a < b -> x+(y-x)*fromIntegral (frame-a)/fromIntegral (b-a)
+      (Just (_,x),_) -> x
+      (_,Just (_,y)) -> y
+      _ -> fallback
+    walk !area !frame !rate rest = (frame,rate,area) : case rest of
+      [] -> []
+      next:more ->
+        let nextRate = valueAt next
+            cycles = fromIntegral (next-frame)*cyclesPerFrame (bpmAt frame) ((rate+nextRate)*0.5)
+        in walk (area+cycles) next nextRate more
 
 integralSamples :: [(Frame,Double)] -> [(Frame,Double,Double)]
 integralSamples [] = []
@@ -231,14 +302,27 @@ writePlan target prepared = do
   writeI 72 (layoutNotes prepared); writeI 80 (layoutAutomation prepared)
   writeI 88 (layoutSamples prepared); writeI 96 (layoutPCM prepared)
   writeI 104 (layoutIntervals prepared); writeI 112 (layoutHashes prepared)
+  writeN flatTempoCount (length (planTempoEvents source))
+  writeI flatTempoOffset (layoutTempos prepared)
+  pokeByteOff target flatSilenceFrame (maybe (-1) id (planSilenceFrame source))
+  Mix.writeMixPlan (mixPlanAt target) (preparedMixer prepared)
+  forM_ (zip [0..] (planTempoEvents source)) $ \(index,(frame,bpm)) -> do
+    let offset = layoutTempos prepared + index*tempoStride
+    pokeByteOff target offset frame
+    pokeByteOff target (offset+8) bpm
   forM_ (zip3 [0..] tracks (automationRanges prepared)) $ \(index,track,ranges) -> do
     let pointer = trackAt target index
         patch = trackPatch track
     pokeByteOff pointer flatTrackId (stableId (trackId track))
     pokeByteOff pointer flatInstrument (fromIntegral (fromEnum (trackInstrument track)) :: Int32)
     pokeByteOff pointer flatMuted (if trackMuted track then 1 else 0 :: Int32)
-    forM_ (zip [flatGain,flatPan,flatAttack,flatRelease,flatCutoff,flatResonance,flatTone,flatDelaySend,flatDelayFeedback] [trackGain track,trackPan track,patchAttack patch,patchRelease patch,patchCutoff patch,patchResonance patch,patchTone patch,patchDelaySend patch,patchDelayFeedback patch]) $ \(offset,value) -> pokeByteOff pointer offset value
-    pokeByteOff pointer flatDelayFrames (max 1 (round (patchDelayBeats patch * 60 / planTempo source * fromIntegral sampleRate)) :: Int32)
+    forM_ [(flatGain, trackGain track), (flatPan, trackPan track), (flatCutoff, patchCutoff patch),
+           (flatResonance, patchResonance patch), (flatTone, patchTone patch),
+           (flatDelaySend, patchDelaySend patch), (flatDelayFeedback, patchDelayFeedback patch)] $
+      \(offset,value) -> pokeByteOff pointer offset value
+    pokeByteOff pointer flatDelayBeats (patchDelayBeats patch)
+    pokeByteOff pointer flatAttackFrames (patchAttack patch * fromIntegral sampleRate)
+    pokeByteOff pointer flatReleaseFrames (patchRelease patch * fromIntegral sampleRate)
     pokeByteOff pointer flatSampleIndex (fromIntegral (maybe (-1) (\identity -> Map.findWithDefault (-1) identity sampleIndexes) (trackSampleId track)) :: Int32)
     pokeByteOff pointer flatWobbleStep (cyclesPerFrame (planTempo source) (patchWobbleRate patch))
     writeSynthPatch pointer (patchSynth patch)
@@ -270,14 +354,14 @@ writePlan target prepared = do
       intervals = castPtr (target `plusPtr` layoutIntervals prepared) :: Ptr Int64
   fillBytes hashes 255 (hashCapacity*4)
   forM_ (zip [0..] notes) $ \(index,note) -> insertHash hashes (stableId (noteId note)) index
-  forM_ (zip [0..] notes) $ \(index,note) -> pokeElemOff intervals (32768+index) (noteStartFrame note + noteDurationFrames note)
+  forM_ (zip [0..] notes) $ \(index,note) -> pokeElemOff intervals (maxNotes+index) (noteStartFrame note + noteDurationFrames note)
   let buildTree !index | index <= 0 = pure ()
                        | otherwise = do
                            left <- peekElemOff intervals (index*2)
                            right <- peekElemOff intervals (index*2+1)
                            pokeElemOff intervals index (max left right)
                            buildTree (index-1)
-  buildTree 32767
+  buildTree (maxNotes-1)
   where
     insertHash :: Ptr Int32 -> Word64 -> Int -> IO ()
     insertHash hashes key index = probe (fromIntegral key .&. (hashCapacity-1))
@@ -300,16 +384,23 @@ checkFlatPlan plan = do
   samplesOffset <- peekByteOff plan flatSamplesOffset :: IO Int64
   hashesOffset <- peekByteOff plan flatHashesOffset :: IO Int64
   intervalsOffset <- peekByteOff plan flatIntervalsOffset :: IO Int64
+  temposOffset <- peekByteOff plan flatTempoOffset :: IO Int64
+  tempos <- peekByteOff plan flatTempoCount :: IO Int32
   pcmOffset <- peekByteOff plan flatPCMOffset :: IO Int64
-  pure (magic == 0x41594131 && version == flatPlanVersion &&
+  if (magic == 0x41594131 && version == flatPlanVersion &&
     tracks >= 0 && tracks <= fromIntegral maxTracks && notes >= 0 && notes <= fromIntegral maxNotes &&
-    automation >= 0 && automation <= 65536 && samples >= 0 && samples <= 32 &&
+    automation >= 0 && automation <= fromIntegral maxFlatPoints && samples >= 0 && samples <= 32 &&
+    tempos >= 0 && tempos <= fromIntegral maxTempoEvents &&
     notesOffset == fromIntegral planHeaderBytes+fromIntegral tracks*fromIntegral trackStride &&
     automationOffset == notesOffset+fromIntegral notes*fromIntegral noteStride &&
     samplesOffset == automationOffset+fromIntegral automation*fromIntegral automationStride &&
     hashesOffset == samplesOffset+fromIntegral samples*fromIntegral sampleStride &&
     intervalsOffset == hashesOffset+fromIntegral hashCapacity*4 &&
-    pcmOffset == intervalsOffset+fromIntegral hashCapacity*8 && bytes >= pcmOffset && bytes <= fromIntegral slotBytes)
+    temposOffset == intervalsOffset+fromIntegral hashCapacity*8 &&
+    pcmOffset == temposOffset+fromIntegral tempos*fromIntegral tempoStride &&
+    bytes >= pcmOffset && bytes <= fromIntegral slotBytes)
+    then Mix.checkMixPlan (mixPlanAt plan) (fromIntegral tracks)
+    else pure False
 
 trackAt :: Ptr Word8 -> Int -> Ptr Word8
 trackAt plan index = plan `plusPtr` (planHeaderBytes + index*trackStride)
@@ -356,9 +447,14 @@ writeSynthPatch track patch = do
     ] $ \(offset,value) -> pokeByteOff track offset value
 
 automationValue :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double -> IO Double
-automationValue plan track lane frame fallback =
-  withAutomationSegment plan track lane frame fallback $ \left right elapsed width ->
+automationValue plan track lane frame fallback = do
+  value <- withAutomationSegment plan track lane frame fallback $ \left right elapsed width ->
     pure (left + (right-left) * fromIntegral elapsed / fromIntegral width)
+  if lane /= WobbleRate then pure value else do
+    count <- peekByteOff plan flatTempoCount :: IO Int32
+    if count == 0 then pure value else do
+      bpm <- tempoAt plan frame
+      pure (cyclesPerFrame bpm value)
 {-# INLINE automationValue #-}
 
 -- Prefix integral of a rate lane in cycles, including constant extrapolation.
@@ -378,7 +474,11 @@ automationIntegral plan track start end fallback
       nextRate <- peekByteOff right 8 :: IO Double
       prefix <- peekByteOff left 16 :: IO Double
       let step = fromIntegral elapsed
-      pure (prefix + step*(rate + 0.5*(nextRate-rate)*step/fromIntegral width))
+      count <- peekByteOff plan flatTempoCount :: IO Int32
+      let meanRate = rate + 0.5*(nextRate-rate)*step/fromIntegral width
+      if count == 0 then pure (prefix + step*meanRate) else do
+        tempo <- tempoAt plan frame
+        pure (prefix + step*cyclesPerFrame tempo meanRate)
 {-# INLINE automationIntegral #-}
 
 withAutomationSegment :: Ptr Word8 -> Ptr Word8 -> Parameter -> Frame -> Double
@@ -419,12 +519,48 @@ withAutomationPoints plan track lane frame fallback apply = do
         apply (pointAt index) (pointAt (index+1)) (frame-leftFrame) (rightFrame-leftFrame)
 {-# INLINE withAutomationPoints #-}
 
+-- The upper bound returns the first change strictly after the given frame.
+withTempoIndex :: Ptr Word8 -> Frame -> (Ptr Word8 -> Int -> Int -> IO a) -> IO a
+withTempoIndex plan frame use = do
+  count <- peekByteOff plan flatTempoCount :: IO Int32
+  offset <- peekByteOff plan flatTempoOffset :: IO Int64
+  let base = plan `plusPtr` fromIntegral offset
+      search !lo !hi
+        | lo >= hi = use base lo (fromIntegral count)
+        | otherwise = do
+            let middle = (lo+hi) `quot` 2
+            time <- peekByteOff base (middle*tempoStride)
+            if time <= frame then search (middle+1) hi else search lo middle
+  search 0 (fromIntegral count)
+{-# INLINE withTempoIndex #-}
+
+tempoAt :: Ptr Word8 -> Frame -> IO Double
+tempoAt plan frame = withTempoIndex plan frame $ \base next _ ->
+  if next == 0 then peekByteOff plan flatTempo
+    else peekByteOff base ((next-1)*tempoStride+8)
+{-# INLINE tempoAt #-}
+
+nextTempoFrame :: Ptr Word8 -> Frame -> IO Frame
+nextTempoFrame plan frame = withTempoIndex plan frame $ \base next count ->
+  if next >= count then pure maxBound else peekByteOff base (next*tempoStride)
+{-# INLINE nextTempoFrame #-}
+
+delayAt :: Double -> Double -> Int32
+delayAt bpm beats = max 1 (min (fromIntegral delayCapacity)
+  (round (beats*60 / bpm * fromIntegral sampleRate)))
+{-# INLINE delayAt #-}
+
 planTailFrames :: AudioPlan -> Frame
-planTailFrames plan = ceiling ((maximum (0.1 : map tailSeconds (planTracks plan))) * fromIntegral sampleRate)
+planTailFrames plan
+  | Just _ <- planSilenceFrame plan = 0
+  | otherwise = mixerTail + ceiling (maximum (0.1 : map tailSeconds (planTracks plan)) * fromIntegral sampleRate)
   where
+    mixerTail = either (const 0) Mix.mixerTailFrames
+      (Mix.compileMixer [(trackId t,trackMuted t) | t <- planTracks plan] (planMixer plan))
+    slowest = minimum (activeTempos plan)
     tailSeconds track =
       let patch = trackPatch track
-          delaySeconds = patchDelayBeats patch * 60 / planTempo plan
+          delaySeconds = patchDelayBeats patch * 60 / slowest
           echoes | patchDelaySend patch <= 0 = 0
                  | patchDelayFeedback patch <= 0 = delaySeconds
                  | otherwise = delaySeconds * (1 + ceilingDouble (log 0.000001 / log (patchDelayFeedback patch)))

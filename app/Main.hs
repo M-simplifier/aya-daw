@@ -6,6 +6,10 @@ import Aya.Compile
 import Aya.EnginePlan
 import Aya.Example
 import Aya.Project
+import qualified Aya.Session as Music
+import qualified Aya.Conductor as Clock
+import qualified Aya.Edit as Edit
+import qualified Aya.Export as Export
 import qualified Aya.Audio as Audio
 import qualified Aya.Midi as Midi
 import Control.Concurrent (forkIO, threadDelay)
@@ -40,10 +44,21 @@ import System.IO (hFlush, stdout)
 import System.Exit (exitFailure)
 import Text.Read (readMaybe)
 
+-- The editor owns the committed score. An audition may temporarily have
+-- different track identities, length and tempo, even while bootstrap and
+-- recovery must keep presenting the committed project.
+data Playback = Playback
+  { committed :: Music.Prepared
+  , monitor :: Maybe Compilation
+  }
+
+audible :: Playback -> Compilation
+audible state = fromMaybe (fst (committed state)) (monitor state)
+
 data Session = Session
   { sessionRoot :: FilePath, sessionOrigin :: BS.ByteString
   , sessionEngine :: Maybe Audio.Engine, sessionEngineFailure :: Text
-  , sessionCompilation :: MVar Compilation, sessionMutation :: MVar ()
+  , sessionPlayback :: MVar Playback, sessionMutation :: MVar ()
   , sessionExport :: MVar (), sessionCounter :: IORef Int, sessionToken :: String
   , sessionShutdown :: MVar (IO ())
   }
@@ -75,12 +90,12 @@ runServer arguments = withSocketsDo $ do
   root <- locateRoot arguments
   createDirectoryIfMissing True (root </> ".work")
   initial <- recoverProject root
-  case compileAndPlan initial of
+  case Music.prepare initial of
     Left errors -> ioError (userError (show errors))
     Right (compilation,plan) -> bracket Audio.startEngine (either (const (pure ())) Audio.closeEngine) $ \started -> do
       let (engine,failure) = case started of Left (Audio.AudioError message) -> (Nothing,message); Right value -> (Just value,"")
       case engine of Nothing -> pure (); Just value -> void (Audio.setPlan value plan)
-      accepted <- newMVar compilation
+      accepted <- newMVar (Playback (compilation,plan) Nothing)
       mutation <- newMVar (); exports <- newMVar (); counter <- newIORef 0; shutdown <- newEmptyMVar
       token <- show . (round :: Double -> Integer) . (* 1000000) . realToFrac <$> getPOSIXTime
       bracket (openLoopback (requestedPort arguments)) (close . fst) $ \(socketValue,port) -> do
@@ -123,11 +138,8 @@ recoverProject root = do
   if not exists then pure exampleProject else do
     result <- try (LBS.readFile path) :: IO (Either IOException LBS.ByteString)
     pure $ case result >>= \bytes -> either (Left . userError) Right (eitherDecode bytes) of
-      Right project | Right _ <- compileAndPlan project -> project
+      Right project | Right _ <- Music.prepare project -> project
       _ -> exampleProject
-
-compileAndPlan :: Project -> Either [DomainError] (Compilation, Audio.AudioPlan)
-compileAndPlan project = do compilation <- compileProject project; plan <- toAudioPlan compilation; pure (compilation,plan)
 
 application :: Session -> Application
 application session request respond = do
@@ -145,12 +157,12 @@ application session request respond = do
 
 securityHeaders :: ResponseHeaders
 securityHeaders = [("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),
-  ("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]
+  ("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]
 
 route :: Session -> Request -> IO Response
 route session request = case (requestMethod request,pathInfo request) of
-  ("GET",["api","bootstrap"]) -> do
-    compilation <- readMVar (sessionCompilation session); statusValue <- status session
+  ("GET",["api","bootstrap"]) -> withMVar (sessionMutation session) $ \() -> do
+    compilation <- fst . committed <$> readMVar (sessionPlayback session); statusValue <- status session
     pure (json status200 (object ["project" .= compiledProject compilation,"resolved" .= compiledResolved compilation,
       "instruments" .= [object ["id" .= ident,"name" .= name] | (ident,name) <- instrumentNames],
       "synthDefaults" .= synthPatchJSON (patchSynth defaultPatch),
@@ -158,32 +170,67 @@ route session request = case (requestMethod request,pathInfo request) of
       "engine" .= statusValue,"version" .= applicationVersion,
       "capabilities" .= object ["midi" .= True,"keyboardGate" .= True]]))
   ("GET",["api","example"]) -> pure (json status200 exampleProject)
+  ("GET",["api","aurora"]) -> do
+    let shipped = sessionRoot session </> "examples" </> "aurora.aya"
+    packaged <- doesFileExist shipped
+    let path = if packaged then shipped else sessionRoot session </> ".work" </> "demos" </> "aurora.aya"
+    exists <- doesFileExist path
+    if not exists then pure (errorsResponse status404 (problem "example" "missing-demo"
+      "配布版の examples/aurora.aya を開いてください。ソースから起動する場合は同梱の譜面から作成できます。"))
+    else do
+      bytes <- BS.readFile path
+      case eitherDecodeStrict' bytes >>= parseEither (withObject "example" (.: "project")) of
+        Left message -> pure (parseFailure message)
+        Right project -> validated (toJSON . compiledProject <$> compileProject project)
   ("GET",["api","empty"]) -> pure (json status200 emptyProject)
-  ("GET",["api","status"]) -> do
-    compilation <- readMVar (sessionCompilation session)
+  ("GET",["api","status"]) -> withMVar (sessionMutation session) $ \() -> do
+    compilation <- audible <$> readMVar (sessionPlayback session)
     case sessionEngine session of
       Nothing -> do engineStatus <- status session; pure (json status200 (object ["playing" .= False,"beat" .= (0 :: Double),"peakL" .= (0 :: Double),"peakR" .= (0 :: Double),"engine" .= engineStatus]))
       Just engine -> do
         value <- Audio.readEngineStatus engine
         pure (json status200 (object ["playing" .= Audio.enginePlaying value,
-          "beat" .= frameBeat (projectTempo (compiledProject compilation)) (Audio.engineFrame value),
-          "peakL" .= Audio.enginePeakL value,"peakR" .= Audio.enginePeakR value,"engine" .= engineJSON value]))
+          "frame" .= Audio.engineFrame value, "sampleRate" .= Audio.sampleRate,
+          "beat" .= (fromRational (Clock.frameToBeat (compiledTimeline compilation) (Audio.engineFrame value)) :: Double),
+          "peakL" .= Audio.enginePeakL value,"peakR" .= Audio.enginePeakR value,"engine" .= engineJSON compilation value]))
   ("POST",["api","compile"]) -> withJSON request $ \project -> acceptProject session project
+  ("POST",["api","preview-plan"]) -> withJSON request $ \project -> case Music.prepare project of
+    Left errors -> pure (errorsResponse status422 errors)
+    Right (takeCompilation,plan) -> withMVar (sessionMutation session) $ \() ->
+      engineOperation session $ \engine -> installMonitor session engine (Just takeCompilation) plan
+  ("POST",["api","edit","context"]) -> withFields request $ \o -> do
+    project <- o .: "project"
+    scope <- o .: "scope"
+    pure (validated (Edit.query project scope))
+  ("POST",["api","edit","preview"]) -> editRequest request Edit.propose
+  ("POST",["api","edit","apply"]) -> editRequest request Edit.apply
+  ("POST",["api","perform"]) -> withFields request $ \o -> do
+    project <- o .: "project"
+    rules <- o .: "rules"
+    events <- o .: "events"
+    pure (validated (preparedReport <$> Music.preparePerformance project rules events))
   ("POST",["api","materialize"]) -> withJSON request $ \value -> case parseEither materializeRequest value of
     Left message -> pure (parseFailure message)
     Right (project,target) -> case materialize project target of
       Left errors -> pure (errorsResponse status422 errors)
       Right compilation -> acceptProject session (compiledProject compilation)
   ("POST",["api","transport"]) -> withJSON request $ \value -> withMVar (sessionMutation session) $ \() -> do
-    compilation <- readMVar (sessionCompilation session)
+    compilation <- audible <$> readMVar (sessionPlayback session)
     let project = compiledProject compilation
     case parseEither transportRequest value of
       Left message -> pure (parseFailure message)
       Right (action,position) ->
         if not (validFinite position) || position < 0 || position > beats (projectLengthBeats project)
           then pure (errorsResponse status422 (problem "beat" "seek-range" "移動先を曲の範囲内にしてください。"))
-          else case lookup action [("play",Audio.Play),("pause",Audio.Pause),("stop",Audio.Stop),("seek",Audio.Seek (beatFrame (projectTempo project) (fromDecimal position)))] of
+          else case lookup action [("play",Audio.Play),("pause",Audio.Pause),("stop",Audio.Stop),
+                     ("seek",Audio.Seek (fromInteger (Clock.beatToFrame (compiledTimeline compilation) (toRational (fromDecimal position)))))] of
             Nothing -> pure (errorsResponse status422 (problem "action" "transport" "再生操作が見つかりません。"))
+            Just Audio.Stop -> engineOperation session $ \engine -> do
+              result <- Audio.sendTransport engine Audio.Stop
+              current <- readMVar (sessionPlayback session)
+              case (result, monitor current) of
+                (Right (), Just _) -> installMonitor session engine Nothing (snd (committed current))
+                _ -> pure result
             Just command -> engineOperation session (\engine -> Audio.sendTransport engine command)
   ("POST",["api","audition"]) -> withJSON request $ \value -> case fromJSON value of
     Error message -> pure (parseFailure message)
@@ -203,6 +250,8 @@ route session request = case (requestMethod request,pathInfo request) of
   ("POST",["api","export"]) -> withJSON request $ \value -> case parseEither exportRequest value of
     Left message -> pure (parseFailure message)
     Right (project,stems) -> exportAudio session project stems
+  ("POST",["api","export-bundle"]) -> withFields request $ \o ->
+    exportBundle session <$> o .: "project" <*> o .: "request"
   ("POST",["api","midi","import"]) -> withJSON request $ \value -> case parseEither assetRequest value of
     Left message -> pure (parseFailure message)
     Right (name,encoded) -> case Base64.decode (Text.encodeUtf8 encoded) of
@@ -221,7 +270,7 @@ route session request = case (requestMethod request,pathInfo request) of
     let path = sessionRoot session </> ".work" </> "recovery.aya.json"
     exists <- doesFileExist path
     if not exists then pure (json status200 Null) else do bytes <- LBS.readFile path; pure (responseLBS status200 [(hContentType,"application/json; charset=utf-8")] bytes)
-  ("POST",["api","recovery"]) -> withJSON request $ \project -> case compileAndPlan project of
+  ("POST",["api","recovery"]) -> withJSON request $ \project -> case Music.prepare project of
     Left errors -> pure (errorsResponse status422 errors)
     Right _ -> withMVar (sessionMutation session) $ \() -> do
       atomicWrite (sessionRoot session </> ".work" </> "recovery.aya.json") (encode project)
@@ -229,9 +278,9 @@ route session request = case (requestMethod request,pathInfo request) of
   ("POST",["api","shutdown"]) -> do
     void (forkIO (threadDelay 250000 >> readMVar (sessionShutdown session) >>= id))
     pure (json status200 (object ["closing" .= True]))
-  ("GET",["exports",directory,name]) | safePart directory && safePart name && takeExtension (Text.unpack name) `elem` [".wav",".mid"] ->
+  ("GET",["exports",directory,name]) | safePart directory && safePart name && isDownload (Text.unpack name) ->
     serveFile (sessionRoot session </> ".work" </> "exports" </> Text.unpack directory </> Text.unpack name)
-      [(hContentType,if takeExtension (Text.unpack name) == ".mid" then "audio/midi" else "audio/wav"),("Content-Disposition","attachment; filename=\"" <> Text.encodeUtf8 name <> "\"")]
+      [(hContentType,mime (Text.unpack name)),("Content-Disposition","attachment; filename=\"" <> Text.encodeUtf8 name <> "\"")]
   ("GET",segments) | all safePart segments ->
     let relative = if null segments then "index.html" else joinPath (map Text.unpack segments)
     in if takeExtension relative `elem` [".html",".js",".css",".svg",".png",".ico",".woff2"]
@@ -239,20 +288,68 @@ route session request = case (requestMethod request,pathInfo request) of
       else pure (errorsResponse status404 (problem "path" "not-found" "このページはありません。"))
   _ -> pure (errorsResponse status404 (problem "path" "not-found" "この操作はありません。"))
 
+withFields :: Request -> (Object -> Parser (IO Response)) -> IO Response
+withFields request parse = withJSON request $ \v ->
+  either (pure . parseFailure) id (parseEither (withObject "request" parse) v)
+
+validated :: Either [DomainError] Value -> IO Response
+validated = pure . either (errorsResponse status422) (json status200)
+
+preparedReport :: ToJSON report => (Music.Prepared, report) -> Value
+preparedReport ((compilation,_),report) = object
+  [ "project" .= compiledProject compilation, "resolved" .= compiledResolved compilation
+  , "report" .= report ]
+
+editRequest :: Request -> (Project -> Value -> Either [DomainError] (Compilation, Value)) -> IO Response
+editRequest request edit = withFields request $ \o -> do
+  project <- o .: "project"
+  proposal <- o .: "proposal"
+  pure (validated (preparedReport <$> Music.prepareEdit edit project proposal))
+
+isDownload :: FilePath -> Bool
+isDownload name = takeExtension name `elem` [".wav", ".mid"] || name == "manifest.json"
+
+exportBundle :: Session -> Project -> Export.ExportRequest -> IO Response
+exportBundle session project settings = case Music.prepare project of
+  Left errors -> pure (errorsResponse status422 errors)
+  Right (compilation,plan) -> withMVar (sessionExport session) $ \() -> do
+    name <- nextId session "bundle"
+    let parent = sessionRoot session </> ".work" </> "exports"
+        destination = parent </> name
+    createDirectoryIfMissing True parent
+    result <- Export.exportBundle destination compilation plan settings
+    case result of
+      Left errors -> pure (errorsResponse status422 errors)
+      Right manifest -> do
+        files <- filter isDownload . sort <$> listDirectory destination
+        pure (json status200 (object ["manifest" .= manifest, "files" .=
+          [object ["name" .= f, "url" .= ("/exports/" <> name <> "/" <> f)] | f <- files]]))
+
+-- Caller holds sessionMutation through worker acknowledgement and publication.
+installMonitor :: Session -> Audio.Engine -> Maybe Compilation -> Audio.AudioPlan
+               -> IO (Either Audio.AudioError ())
+installMonitor session engine candidate plan = do
+  result <- Audio.setPlan engine plan
+  case result of
+    Left err -> pure (Left err)
+    Right () -> do
+      modifyMVar_ (sessionPlayback session) (\old -> pure old { monitor = candidate })
+      pure (Right ())
+
 acceptProject :: Session -> Project -> IO Response
-acceptProject session project = case compileAndPlan project of
+acceptProject session project = case Music.prepare project of
   Left errors -> pure (errorsResponse status422 errors)
   Right (compilation,plan) -> withMVar (sessionMutation session) $ \() -> do
     result <- case sessionEngine session of Nothing -> pure (Right ()); Just engine -> Audio.setPlan engine plan
     case result of
       Left (Audio.AudioError message) -> pure (errorsResponse status503 (problem "engine" "plan-rejected" message))
       Right () -> do
-        void (swapMVar (sessionCompilation session) compilation)
+        void (swapMVar (sessionPlayback session) (Playback (compilation,plan) Nothing))
         pure (json status200 (object ["project" .= project,"resolved" .= compiledResolved compilation,
           "warnings" .= (["音声デバイスへ接続できていません。編集とWAV書出しは使えます。" :: Text | Nothing <- [sessionEngine session]])]))
 
 exportAudio :: Session -> Project -> Bool -> IO Response
-exportAudio session project stems = case compileAndPlan project of
+exportAudio session project stems = case Music.prepare project of
   Left errors -> pure (errorsResponse status422 errors)
   Right (_,plan) -> withMVar (sessionExport session) $ \() -> do
     directoryName <- nextId session "render"
@@ -286,7 +383,7 @@ instance FromJSON InputEvent where
 
 sendInput :: Session -> [InputEvent] -> IO Response
 sendInput session events = withMVar (sessionMutation session) $ \() -> do
-  compilation <- readMVar (sessionCompilation session)
+  compilation <- audible <$> readMVar (sessionPlayback session)
   let project = compiledProject compilation
       sequenceValues = [n | event <- events,Just n <- [inputSequence event]]
       errors = [DomainError "events" "event-capacity" "一度の入力は256イベントまでです。" | length events > 256]
@@ -330,12 +427,14 @@ engineUnavailable session = pure (errorsResponse status503 (problem "engine" "un
 
 status :: Session -> IO Value
 status session = case sessionEngine session of
-  Just engine -> engineJSON <$> Audio.readEngineStatus engine
+  Just engine -> engineJSON . audible <$> readMVar (sessionPlayback session) <*> Audio.readEngineStatus engine
   Nothing -> pure (object ["available" .= False,"backend" .= ("WASAPI / GHC" :: Text),"sampleRate" .= Audio.sampleRate,
     "bufferFrames" .= (0 :: Int),"underruns" .= (0 :: Int),"message" .= sessionEngineFailure session])
 
-engineJSON :: Audio.EngineStatus -> Value
-engineJSON value = object ["available" .= Audio.engineAvailable value,"backend" .= ("WASAPI / GHC" :: Text),
+engineJSON :: Compilation -> Audio.EngineStatus -> Value
+engineJSON compilation value = object ["available" .= Audio.engineAvailable value,"backend" .= ("WASAPI / GHC" :: Text),
+  "trackIds" .= map trackId (projectTracks (compiledProject compilation)), "busIds" .= compiledBusIds compilation,
+  "trackPeaks" .= Audio.engineTrackPeaks value, "busPeaks" .= Audio.engineBusPeaks value,
   "sampleRate" .= Audio.engineSampleRate value,"bufferFrames" .= Audio.engineBufferFrames value,
   "underruns" .= Audio.engineUnderruns value,"lateBuffers" .= Audio.engineLateBuffers value,
   "processedBuffers" .= Audio.engineProcessedBuffers value,"maxProcessMicros" .= Audio.engineMaxProcessMicros value,
@@ -382,6 +481,7 @@ serveFile path headers = do
 
 mime :: FilePath -> BS.ByteString
 mime path = case takeExtension path of
+  ".wav" -> "audio/wav"; ".mid" -> "audio/midi"; ".json" -> "application/json; charset=utf-8"
   ".html" -> "text/html; charset=utf-8"; ".js" -> "text/javascript; charset=utf-8"; ".css" -> "text/css; charset=utf-8"
   ".svg" -> "image/svg+xml"; ".png" -> "image/png"; ".ico" -> "image/x-icon"; ".woff2" -> "font/woff2"; _ -> "application/octet-stream"
 

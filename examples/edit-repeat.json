@@ -1,0 +1,14 @@
+{
+  "scope": {
+    "trackId": "signal",
+    "startBar": 3,
+    "bars": 1,
+    "noteIds": ["score.clip.1/tower.g3/2"]
+  },
+  "operations": [
+    {"op": "transpose", "semitones": 0.25},
+    {"op": "gate", "factor": "2/3"},
+    {"op": "shift", "beats": "1/8"},
+    {"op": "set", "velocity": 0.65}
+  ]
+}

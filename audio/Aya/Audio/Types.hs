@@ -1,4 +1,5 @@
 {-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Audio.Types
   ( Frame, sampleRate, Instrument(..), Parameter(..), AudioPatch(..), defaultPatch
@@ -6,10 +7,11 @@ module Aya.Audio.Types
   , Waveform(..), Oscillator(..), SynthPatch(..), defaultSynthPatch
   , synthPatchRanges, parameterRange, supportsParameter
   , AudioTrack(..), AudioNote(..), Automation(..), PCM(..), AudioSample(..)
-  , AudioPlan(..), AudioError(..), TransportCommand(..), EngineStatus(..)
+  , AudioPlan(.., AudioPlan), AudioError(..), TransportCommand(..), EngineStatus(..)
   , RenderReport(..), instrumentName, instrumentFromName
   ) where
 
+import Aya.Audio.Mix (Mixer, defaultMixer)
 import Data.Int (Int64)
 import Data.Text (Text)
 import qualified Data.Text as Text
@@ -22,9 +24,10 @@ sampleRate = 48000
 
 -- Existing ordinals are part of the flat audio plan. Append new instruments.
 data Instrument = Bass | Pad | Bell | Lead | Pluck | Kick | Snare | Hat | Sample | Wobble | Synth
+                | Choir | Bowed | Glass
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
-data Parameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel
+data Parameter = Gain | Pan | Cutoff | WobbleRate | PmIndex | Fold | Drive | Vowel | Expression
   deriving stock (Eq, Ord, Show, Read, Enum, Bounded)
 
 data AudioPatch = AudioPatch
@@ -112,10 +115,19 @@ parameterRange parameter = case parameter of
   Fold -> (0,8)
   Drive -> (0,12)
   Vowel -> (0,1)
+  Expression -> (0,1)
 
 supportsParameter :: Instrument -> Parameter -> Bool
-supportsParameter instrument parameter =
-  parameter <= Cutoff || instrument == Synth || (instrument == Wobble && parameter == WobbleRate)
+supportsParameter instrument parameter = case parameter of
+  Gain -> True
+  Pan -> True
+  Cutoff -> True
+  WobbleRate -> instrument == Wobble || instrument == Synth
+  PmIndex -> instrument == Synth
+  Fold -> instrument == Synth
+  Drive -> instrument == Synth
+  Vowel -> instrument == Synth || instrument == Choir
+  Expression -> instrument `elem` [Choir, Bowed, Glass]
 
 data Automation = Automation
   { automationParameter :: !Parameter
@@ -155,7 +167,7 @@ data AudioSample = AudioSample
   , samplePCM :: !PCM
   } deriving stock (Eq, Show)
 
-data AudioPlan = AudioPlan
+data AudioPlan = SessionPlan
   { planTempo :: !Double
   , planLengthFrames :: !Frame
   , planMasterGain :: !Double
@@ -163,7 +175,20 @@ data AudioPlan = AudioPlan
   , planTracks :: ![AudioTrack]
   , planNotes :: ![AudioNote]
   , planSamples :: ![AudioSample]
+  , planMixer :: !Mixer
+  , planSilenceFrame :: !(Maybe Frame)
+  , planTempoEvents :: ![(Frame, Double)]
   } deriving stock (Eq, Show)
+
+-- | The original straight-through session. A plan built with this constructor
+-- has one tempo and no additional processing or final cue.
+pattern AudioPlan :: Double -> Frame -> Double -> Maybe (Frame, Frame)
+                  -> [AudioTrack] -> [AudioNote] -> [AudioSample] -> AudioPlan
+pattern AudioPlan tempo len gain loop tracks notes samples <-
+  SessionPlan tempo len gain loop tracks notes samples _ _ _ where
+  AudioPlan tempo len gain loop tracks notes samples =
+    SessionPlan tempo len gain loop tracks notes samples defaultMixer Nothing []
+{-# COMPLETE AudioPlan #-}
 
 newtype AudioError = AudioError { audioErrorMessage :: Text }
   deriving stock (Eq, Show)
@@ -186,6 +211,8 @@ data EngineStatus = EngineStatus
   , engineVoiceOverflows :: !Int64
   , engineClippedSamples :: !Int64
   , engineMessage :: !Text
+  , engineTrackPeaks :: ![(Double, Double)]
+  , engineBusPeaks :: ![(Double, Double)]
   } deriving stock (Eq, Show)
 
 data RenderReport = RenderReport

@@ -41,11 +41,13 @@ position. They initialize the held envelope age and sample offset there;
 they do not reconstruct past feedback or past noise history. A 128-frame
 transition prevents an instantaneous jump to zero on these resets and panic.
 
-Automation is linear between points, holds the nearest endpoint outside the
-point range, and is evaluated every 32 samples.
+Automation is linear between points and holds the nearest endpoint outside the
+point range. Targets update every 32 samples and on tempo changes. The audio
+plan accepts up to 8,192 strictly ordered tempo changes at exact frames. A
+change at frame zero overrides the base tempo immediately.
 
-Wobble's rate is measured in cycles per quarter note. Plan serialization
-converts it to `rate * BPM / (60 * 48000)` cycles per frame. Notes and key
+Wobble's rate is measured in cycles per quarter note. Playback uses
+`rate * BPM / (60 * 48000)` cycles per frame. Notes and key
 auditions start with zero modulation phase. Reset/chase reconstructs that
 phase from note age and the integral of the current plan's rate lane.
 A live plan swap retains the
@@ -109,7 +111,7 @@ restarting Aya. No machine output preference is changed.
 
 ## Admission and output
 
-Limits are 32 tracks, 32 samples, 32,768 resolved notes, 65,536 automation
+Audio plan limits are 64 tracks, 32 samples, 131,072 resolved notes, 262,144 automation
 points, 256 overlapping song voices including release and 32 reserved audition
 voices. Runtime overflow from overlapping live edits/auditions increments an
 explicit status counter; it is not presented as complete playback. Decoded
@@ -125,10 +127,14 @@ depths are rejected. Chunk lengths, data alignment and finite sample values
 are checked before the sample is admitted.
 
 Offline rendering uses the same production kernel, with looping disabled.
-Stereo output and stems are 48 kHz stereo PCM24 WAV. A stem includes its track's
-own delay and the master gain. The tail length includes release, enough delay
-round trips for feedback to decay by 120 dB, and a filter settling margin.
-Clipping is metered and counted; no silent normalization is applied. Nonempty
+`renderWav` writes 48 kHz stereo PCM24. Its optional solo render includes
+the track delay, downstream mix and master gain. `streamAudio` can instead
+capture the post-strip track and bus signals of a full mix at once. See
+[rendering and output taps](render-engine.md) for exact signal points.
+The tail estimate includes release, delay feedback down to -120 dB, a filter
+settling margin and downstream effect tails. A final silence cue fades the
+last 240 frames before the cue and suppresses the tail.
+Clipping is metered and counted. No silent normalization is applied. Nonempty
 output is written to a temporary file and renamed on success. The RIFF 4 GiB
 limit is checked first. A failed render cannot replace a completed WAV.
 

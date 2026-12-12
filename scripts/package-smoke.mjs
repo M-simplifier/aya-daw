@@ -36,6 +36,14 @@ try {
   assert.equal(bootstrap.engine.available,true);assert.equal(bootstrap.engine.sampleRate,48000);
   assert.ok(bootstrap.instruments.some(instrument=>instrument.id==='wobble'));
   assert.ok(bootstrap.instruments.some(instrument=>instrument.id==='synth'));
+  for (const sound of ['choir','glass','bowed']) assert.ok(bootstrap.instruments.some(item=>item.id===sound));
+  const aurora=await api('aurora');
+  const scorePath=path.join(packageRoot,'examples','aurora.aya');
+  assert.deepEqual(aurora,JSON.parse(await fs.readFile(scorePath,'utf8')).project);
+  assert.ok(scoreCommand(['inspect',scorePath],packageRoot).resolvedNotes>4000);
+  const capabilities=scoreCommand(['capabilities'],packageRoot);
+  assert.equal(capabilities.version,manifest.version);
+  for (const schema of capabilities.schemas) assert.ok(scoreCommand(['schema',schema],packageRoot));
   const fixture=await fs.mkdtemp(path.join(packageRoot,'.work','score-'));
   let wave,synthDemo;
   try {

@@ -2,6 +2,7 @@
 module Aya.Midi (importMidi, exportMidi) where
 
 import Aya.Compile
+import qualified Aya.Conductor as Clock
 import Aya.Project
 import Control.Monad (foldM, unless, when)
 import Data.Binary.Get hiding (label, remaining)
@@ -11,6 +12,9 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
+import Data.Ratio ((%))
+import Data.Scientific (fromFloatDigits)
 import Data.Text (Text)
 import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Text
@@ -70,9 +74,10 @@ readTrack track = go 0 Nothing 0
           _ | status == 0xff -> do
                 kind <- getWord8; size <- variableLength
                 when (size > 1024*1024) (fail "MIDI meta-event exceeds 1 MiB")
+                when (kind == 0x51 && size /= 3) (fail "Set Tempo needs three bytes")
                 payload <- getByteString size
                 let message = case kind of
-                      0x51 | BS.length payload == 3 -> Tempo (BS.foldl' (\a b -> a*256 + fromIntegral b) 0 payload)
+                      0x51 -> Tempo (BS.foldl' (\a b -> a*256 + fromIntegral b) 0 payload)
                       0x03 -> TrackName (Text.decodeUtf8With lenientDecode payload)
                       _ -> Ignored
                 if kind == 0x2f then pure [Event nextTick track count Ignored] else next message Nothing
@@ -106,14 +111,22 @@ importMidi name bytes
       Left (_,_,message) -> Left (problem "midi" "midi-format" (Text.pack message))
       Right (_,_,(division,events)) -> do
         let tempoEvents = [(eventTick e,us) | e <- events,Tempo us <- [eventMessage e]]
-            initialTempo = case [us | (tick,us) <- tempoEvents,tick == 0,us > 0] of us:_ -> us; [] -> 500000
-            tempo = 60000000 / fromIntegral initialTempo
+        unless (all ((>0) . snd) tempoEvents) (Left (problem "midi.tempo" "tempo" "0のテンポを含むMIDIは読み込めません。"))
+        let tempoByTick = Map.fromList tempoEvents
+            initialBpm = bpmFromMicros (Map.findWithDefault 500000 0 tempoByTick)
+            tempo = min 300 (max 30 (fromRational initialBpm))
+            tempoChanges =
+              [Clock.TempoChange (beatAtTick t) bpm
+              | (t, us) <- Map.toAscList tempoByTick
+              , let bpm = bpmFromMicros us
+              , t /= 0 || bpm /= toRational (fromFloatDigits tempo)]
             state = foldl' importEvent (ImportState Map.empty [] [] []) events
             endTick = maximum (fromIntegral division : map eventTick events)
             completed = finishedNotes state ++ [Finished note (max endTick (openTick note + 1)) | note <- openNotes state]
-            time tick = beat (tickMicros division tempoEvents tick / fromIntegral initialTempo)
+            beatAtTick t = t % fromIntegral division
+            time = beat . beatAtTick
             groups = nub [(openTrack note,openChannel note,openInstrument note) | Finished note _ <- completed]
-            lengthBeats = max 4 (fromInteger (ceiling (maximum (0 : [time end | Finished _ end <- completed]) / 4)) * 4)
+            lengthBeats = fromInteger (ceiling (maximum (time endTick : [time end | Finished _ end <- completed]) / 4)) * 4
             groupNotes group = [Note (Id ("midi-note-" <> number index)) (time (openTick note)) (time end - time (openTick note)) (openPitch note) (openVelocity note)
               | (index,Finished note end) <- zip [0 :: Int ..] completed,(openTrack note,openChannel note,openInstrument note) == group]
             sourceName source = case [value | e <- events,eventTrack e == source,TrackName value <- [eventMessage e],not (Text.null value)] of
@@ -122,26 +135,19 @@ importMidi name bytes
             patternValue index group = Pattern (Id ("midi-pattern-" <> number index)) ("取込音型 " <> number (index+1)) lengthBeats (groupNotes group) Nothing []
             clip index _ = Clip (Id ("midi-clip-" <> number index)) (Id ("midi-track-" <> number index)) (Id ("midi-pattern-" <> number index)) 0 lengthBeats 0 1
             project = emptyProject {projectId=Id "midi-import-project",projectName=Text.take 200 (if Text.null name then "MIDI取込み" else name),projectTempo=tempo,
+              projectConductor=Clock.emptyConductor {Clock.conductorTempos=tempoChanges},
               projectLengthBeats=lengthBeats,projectLoop=Loop False 0 (min 16 lengthBeats),projectTracks=zipWith track [0 :: Int ..] groups,
               projectPatterns=zipWith patternValue [0 :: Int ..] groups,projectClips=zipWith clip [0 :: Int ..] groups}
             warnings = nub ("MIDI音色はAyaの内蔵音色へ近い種類で割り当てます。音色・ミックス・SysEx・圧力情報の完全な再現ではありません。"
-              : importWarnings state ++ ["テンポ変更を発音の実時間に展開しました。Ayaでは一定テンポの拍位置として編集できます。" | length (nub (map snd tempoEvents)) > 1]
+              : importWarnings state
+              ++ ["同じティックに複数のテンポがあり、トラックとイベント順の最後の指定を使いました。" | Map.size tempoByTick < length tempoEvents]
               ++ ["終端まで離鍵のない音は、ファイル終端で離鍵しました。" | not (null (openNotes state))])
-        unless (all ((>0) . sndTempo) tempoEvents) (Left (problem "midi.tempo" "tempo" "0のテンポを含むMIDIは読み込めません。"))
         _ <- compileProject project
         pure (project,warnings)
-  where sndTempo = snd
+  where bpmFromMicros us = 60000000 % fromIntegral us
 
 number :: Show a => a -> Text
 number = Text.pack . show
-
-tickMicros :: Int -> [(Tick,Int)] -> Tick -> Rational
-tickMicros division changes target = advance 0 500000 0 (sortOn fst changes)
-  where
-    advance previous tempo elapsed [] = elapsed + fromInteger (target-previous) * fromIntegral tempo / fromIntegral division
-    advance previous tempo elapsed ((position,nextTempo):rest)
-      | position > target = elapsed + fromInteger (target-previous) * fromIntegral tempo / fromIntegral division
-      | otherwise = advance position nextTempo (elapsed + fromInteger (position-previous) * fromIntegral tempo / fromIntegral division) rest
 
 importEvent :: ImportState -> Event -> ImportState
 importEvent state event = case eventMessage event of
@@ -184,9 +190,12 @@ importEvent state event = case eventMessage event of
 
 gmInstrument :: Int -> Instrument
 gmInstrument program | program >= 32 && program <= 39 = Bass
+                     | program >= 40 && program <= 43 = Bowed
+                     | program >= 52 && program <= 54 = Choir
                      | program >= 88 && program <= 95 = Pad
                      | program >= 80 && program <= 87 = Lead
                      | program >= 8 && program <= 15 = Bell
+                     | program == 98 = Glass
                      | otherwise = Pluck
 drumInstrument :: Int -> Instrument
 drumInstrument key | key `elem` [35,36] = Kick | key `elem` [38,40] = Snare | otherwise = Hat
@@ -195,35 +204,37 @@ data MidiOut = MidiOut Integer Int [Word8] deriving (Eq,Show)
 
 exportMidi :: Compilation -> Either [DomainError] (BS.ByteString,[Text])
 exportMidi compilation = do
+  (tempos,quantizedTempo) <- midiTempos (compiledTimeline compilation) endBeat
   (_,events) <- foldM allocate ([],[]) audible
-  let tempo = round (60000000 / projectTempo project) :: Int
-      initial = MidiOut 0 0 ([0xff,0x51,3] ++ bytes24 tempo)
-        : [MidiOut 0 0 [0xb0+fromIntegral channel,parameter,value]
+  let initial = [MidiOut 0 0 [0xb0+fromIntegral channel,parameter,value]
           | channel <- [0..15 :: Int],channel /= 9,(parameter,value) <- [(101,0),(100,0),(6,2),(38,0),(101,127),(100,127)]]
-      ordered = sortOn (\(MidiOut position order _) -> (position,order)) (initial ++ events)
-      content = runPut (writeEvents 0 ordered >> putWord8 0 >> putByteString "\xff\x2f\x00")
-      file = runPut $ do putByteString "MThd"; putWord32be 6; putWord16be 0; putWord16be 1; putWord16be 960
+      ordered = sortOn (\(MidiOut position order _) -> (position,order)) (tempos ++ initial ++ events)
+      content = runPut (writeTrack (midiTick endBeat) ordered)
+      file = runPut $ do putByteString "MThd"; putWord32be 6; putWord16be 0; putWord16be 1; putWord16be (fromIntegral exportDivision)
                          putByteString "MTrk"; putWord32be (fromIntegral (LBS.length content)); putLazyByteString content
       warnings = ["SMF type 0、960 PPQNで書き出します。音色はGM近似です。ミックス・エフェクト・素材音声・オートメーションはWAVに含めてください。",
         "微分音は音ごとのMIDIチャンネルと±2半音のピッチベンドで保持します。受信側のRPN対応が必要で、同時に15の旋律声までです。"]
         ++ ["1を超えるクリップ強度はMIDIの最大ベロシティへ変換しました。WAVは元の強度を保持します。" | any ((>1) . resolvedVelocity) audible]
+        ++ ["テンポ変更の位置または速度をMIDIのティックとマイクロ秒単位に丸めました。" | quantizedTempo]
   pure (LBS.toStrict file,warnings)
   where
     project = compiledProject compilation
+    endBeat = toRational (projectLengthBeats project)
     table = Map.fromList [(trackId track,track) | track <- projectTracks project]
     solo = any trackSolo (projectTracks project)
     audible = [note | note <- resolvedNotes (compiledResolved compilation),Just track <- [Map.lookup (resolvedTrackId note) table],
       not (trackMute track),not solo || trackSolo track,resolvedVelocity note > 0]
-    tick position = round (toRational position * 960)
+    tick = midiTick . toRational
     allocate (active,events) note = do
       let track = Map.lookup (resolvedTrackId note) table
           instrument = maybe Pluck trackInstrument track
-          percussion = instrument `elem` [Kick,Snare,Hat]
+          drumKey = percussionKey instrument
+          percussion = isJust drumKey
           start = tick (resolvedStart note); end = tick (resolvedStart note + resolvedDuration note)
           continuing = filter (\(_,untilTick) -> untilTick > start) active
           free = [channel | channel <- [0..15 :: Int],channel /= 9,channel `notElem` map fst continuing]
           pitch = resolvedPitch note + 12 * logBase 2 (tuningReferenceHz (projectTuning project) / 440)
-          key = if percussion then percussionKey instrument else round pitch
+          key = maybe (round pitch) id drumKey
           bend = round (8192 + (pitch - fromIntegral key) / 2 * 8192) :: Int
           velocity = max 1 (round (min 1 (resolvedVelocity note) * 127)) :: Int
       when (end <= start) (Left (problem "midi.notes" "midi-resolution" "960 PPQNより短い音符があります。WAV書出しを使うか長さを伸ばしてください。"))
@@ -237,24 +248,51 @@ exportMidi compilation = do
           messages = setup ++ [MidiOut start 3 [0x90+c,k,fromIntegral velocity],MidiOut end 0 [0x80+c,k,0]]
       pure (if percussion then continuing else (channel,end):continuing,events ++ messages)
 
+exportDivision :: Integer
+exportDivision = 960
+
+midiTick :: Rational -> Tick
+midiTick position = round (position * fromInteger exportDivision)
+
+midiTempos :: Clock.Timeline -> Rational -> Either [DomainError] ([MidiOut], Bool)
+midiTempos timeline endBeat = do
+  let source = [(b, 60000000 / bpm) | (b,bpm) <- Clock.timelineTempos timeline, b < endBeat]
+      byTick = Map.fromList [(midiTick b, micros) | (b,micros) <- source]
+      rounded (b, micros) = midiTick b % exportDivision /= b || fromInteger (round micros) /= micros
+  events <- traverse encodeTempo (Map.toAscList byTick)
+  pure (events, any rounded source)
+  where
+    encodeTempo (tick, micros) = do
+      let value = round micros :: Integer
+      when (value < 1 || value > 0xffffff) (Left (problem "midi.tempo" "midi-range" "実効テンポがMIDIの24ビット範囲を超えます。"))
+      pure (MidiOut tick (-1) ([0xff, 0x51, 3] ++ bytes24 (fromInteger value)))
+
 programFor :: Instrument -> Word8
 programFor instrument = case instrument of
   Bass -> 38; Pad -> 89; Bell -> 10; Lead -> 81; Pluck -> 24; Sample -> 24
   Kick -> 0; Snare -> 0; Hat -> 0; Wobble -> 39; Synth -> 81
+  Choir -> 52; Bowed -> 42; Glass -> 98
 
-percussionKey :: Instrument -> Int
+percussionKey :: Instrument -> Maybe Int
 percussionKey instrument = case instrument of
-  Kick -> 36; Snare -> 38; Hat -> 42
-  Bass -> 36; Pad -> 60; Bell -> 72; Lead -> 72; Pluck -> 60; Sample -> 60; Wobble -> 36
-  Synth -> 60
+  Kick -> Just 36
+  Snare -> Just 38
+  Hat -> Just 42
+  _ -> Nothing
 
 bytes24 :: Int -> [Word8]
 bytes24 value = map (fromIntegral . (.&.255) . shiftR value) [16,8,0]
 
-writeEvents :: Integer -> [MidiOut] -> Put
-writeEvents _ [] = pure ()
-writeEvents previous (MidiOut tick _ bytes:rest) = do
-  putVariable (fromIntegral (tick-previous)); mapM_ putWord8 bytes; writeEvents tick rest
+writeTrack :: Tick -> [MidiOut] -> Put
+writeTrack end = writeEvents 0
+  where
+    writeEvents previous [] = do
+      putVariable (fromInteger (end - previous))
+      putByteString "\xff\x2f\x00"
+    writeEvents previous (MidiOut tick _ bytes:rest) = do
+      putVariable (fromInteger (tick - previous))
+      mapM_ putWord8 bytes
+      writeEvents tick rest
 
 putVariable :: Int -> Put
 putVariable value = mapM_ putWord8 (mark (reverse (digits value)))

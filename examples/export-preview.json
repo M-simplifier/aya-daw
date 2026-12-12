@@ -1,0 +1,7 @@
+{
+  "mode": "range",
+  "format": "pcm16",
+  "range": {"unit": "beats", "start": 16, "end": 24},
+  "context": {"beforeFrames": 4800, "afterFrames": 9600},
+  "targets": [{"kind": "master"}]
+}

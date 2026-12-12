@@ -1,0 +1,15 @@
+{
+  "scope": {
+    "trackId": "bronze-bell",
+    "start": 8,
+    "end": 12,
+    "clipId": "score.clip.2",
+    "noteIds": ["score.clip.2/score.note.2.2/0"]
+  },
+  "operations": [
+    {"op": "transpose", "semitones": 0.25},
+    {"op": "gate", "factor": 1.5},
+    {"op": "velocity", "factor": 0.9},
+    {"op": "shift", "beats": 0.0625}
+  ]
+}

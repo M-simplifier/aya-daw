@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "events": [
+    {"name": "spark", "beat": 0, "value": 0.12, "pan": -0.8},
+    {"name": "spark", "beat": 0.75, "value": 0.47, "pan": 0},
+    {"name": "spark", "beat": 1.5, "value": 0.93, "pan": 0.8},
+    {"name": "waltz", "marker": "VII / Slow waltz"},
+    {"name": "answer", "marker": "A voice for the missing D", "value": 1}
+  ]
+}

@@ -1,10 +1,13 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Aya.Compile
-  ( Compilation, compiledProject, compiledResolved, Resolved(..), ResolvedPattern(..)
-  , ResolvedNote(..), compileProject, materialize, degreePitch, frequencyFor
+  ( Compilation, compiledProject, compiledResolved, compiledTimeline, compiledBusIds
+  , Resolved(..), ResolvedPattern(..)
+  , ResolvedNote(..), compileProject, clipSources, materialize, degreePitch, frequencyFor
   ) where
 
 import Aya.Project
+import qualified Aya.Conductor as Clock
+import qualified Aya.Mix as Mix
 import qualified Aya.Audio.Types as Audio
 import Data.Aeson (ToJSON(..), object, (.=))
 import Data.Bits (xor)
@@ -17,11 +20,15 @@ import Data.Text (Text)
 import qualified Data.Text as Text
 import Data.Word (Word64)
 
-data Compilation = Compilation Project Resolved deriving (Eq, Show)
+data Compilation = Compilation Project Resolved Clock.Timeline [Text] deriving (Eq, Show)
 compiledProject :: Compilation -> Project
-compiledProject (Compilation project _) = project
+compiledProject (Compilation project _ _ _) = project
 compiledResolved :: Compilation -> Resolved
-compiledResolved (Compilation _ resolved) = resolved
+compiledResolved (Compilation _ resolved _ _) = resolved
+compiledTimeline :: Compilation -> Clock.Timeline
+compiledTimeline (Compilation _ _ timeline _) = timeline
+compiledBusIds :: Compilation -> [Text]
+compiledBusIds (Compilation _ _ _ ids) = ids
 
 data Resolved = Resolved
   { resolvedPatterns :: [ResolvedPattern], resolvedNotes :: [ResolvedNote]
@@ -51,14 +58,34 @@ instance ToJSON ResolvedNote where
 compileProject :: Project -> Either [DomainError] Compilation
 compileProject project = do
   requireClean (validateProject project)
+  timeline <- case Clock.compileConductor (projectTempo project)
+                     (toRational (projectLengthBeats project)) (projectConductor project) of
+    Left issues -> Left [DomainError (Clock.conductorErrorPath e) (Clock.conductorErrorCode e)
+                         (Clock.conductorErrorMessage e) | e <- issues]
+    Right value -> Right value
+  let tracks = projectTracks project
+      solo = any trackSolo tracks
+      inputs = [(unId (trackId t), trackMute t || (solo && not (trackSolo t))) | t <- tracks]
+      end = Clock.beatToFrame timeline (toRational (projectLengthBeats project))
+  buses <- case Mix.compileMixerDetailed inputs (projectMixer project) of
+    Left issue -> Left (problem (Mix.mixPath issue) "invalid-mixer" (Mix.describeMixError issue))
+    Right plan -> Right (Mix.busIds plan)
+  requireClean (check (maybe False (\f -> f < 0 || toInteger f > end) (projectSilenceFrame project))
+    "silenceFrame" "range" "消音するフレームを曲の範囲内で指定してください。")
+  requireClean (validateDelayCapacity timeline (projectTracks project))
   let patterns = map (resolvePattern (projectTuning project)) (projectPatterns project)
       patternTable = Map.fromList [(resolvedPatternId p,p) | p <- patterns]
-      boundedNotes = take 32769 (concatMap (resolveClip (projectTuning project) patternTable) (projectClips project))
+      placements = [(clip,placePattern patternTable clip) | clip <- projectClips project]
+      boundedNotes = take 131073 (concatMap (uncurry (resolveClip (projectTuning project))) placements)
       transformErrors = concatMap validateResolvedPattern patterns
       noteErrors = concatMap validateResolvedNote boundedNotes
-  requireClean (transformErrors ++ noteErrors ++ check (length boundedNotes > 32768)
-    "clips" "capacity" "配置後の音符は32,768音までです。クリップの長さか音数を減らしてください。")
-  pure (Compilation project (Resolved patterns (sortOn (\n -> (resolvedStart n,resolvedTrackId n,resolvedNoteId n)) boundedNotes) (projectLengthBeats project)))
+  requireClean (transformErrors ++ noteErrors ++ check (length boundedNotes > 131072)
+    "clips" "capacity" "配置後の音符は131,072音までです。クリップの長さか音数を減らしてください。")
+  -- Scan the source keys only after bounding the expansion. Every hidden
+  -- occurrence costs one of the separately bounded clip edits.
+  requireClean (concatMap (uncurry validateTargets) placements)
+  let ordered = sortOn (\n -> (resolvedStart n,resolvedTrackId n,resolvedNoteId n)) boundedNotes
+  pure (Compilation project (Resolved patterns ordered (projectLengthBeats project)) timeline buses)
 
 requireClean :: [DomainError] -> Either [DomainError] ()
 requireClean [] = Right ()
@@ -89,10 +116,12 @@ validateProject project = concat
   , range "masterGain" 0 2 (projectMasterGain project)
   , check (Text.null (Text.strip (projectName project)) || Text.length (projectName project) > 200) "name" "name" "曲名は1〜200文字です。"
   , validateIds allIds
-  , check (length (projectTracks project) > 32) "tracks" "capacity" "トラックは32本までです。"
+  , check (length (projectTracks project) > 64) "tracks" "capacity" "トラックは64本までです。"
   , check (length (projectPatterns project) > 256) "patterns" "capacity" "音型は256個までです。"
   , check (length (projectClips project) > 2048) "clips" "capacity" "クリップは2,048個までです。"
-  , check (sum (map (length . patternNotes) (projectPatterns project)) > 32768) "patterns" "capacity" "元の音符は合計32,768音までです。"
+  , check (sum (map (length . clipEdits) (projectClips project)) > 131072)
+      "clips.edits" "capacity" "配置音の個別編集は合計131,072件までです。"
+  , check (sum (map (length . patternNotes) (projectPatterns project)) > 131072) "patterns" "capacity" "元の音符は合計131,072音までです。"
   , check (length (projectAssets project) > 32) "assets" "capacity" "素材は32個までです。"
   , check (sum (map (Text.length . assetData) (projectAssets project)) > 180000000) "assets" "capacity" "埋込みWAVは合計128 MiBまでです。"
   , validateLoop (projectLengthBeats project) (projectLoop project)
@@ -129,15 +158,15 @@ validateTuning tuning = concat
 validateTrack :: Project -> Track -> [DomainError]
 validateTrack project track = concat
   [ range (path <> ".gain") 0 2 (trackGain track), range (path <> ".pan") (-1) 1 (trackPan track)
-  , validatePatch (projectTempo project) path (trackPatch track)
+  , validatePatch path (trackPatch track)
   , check (trackInstrument track == Sample && trackAssetId track == Nothing) (path <> ".assetId") "sample-required" "サンプル音色にはWAV素材を選んでください。"
   , check (maybe False (`notElem` map assetId (projectAssets project)) (trackAssetId track)) (path <> ".assetId") "missing-asset" "参照するWAV素材が見つかりません。"
   , check (length parameters /= length (nub parameters)) (path <> ".automation") "duplicate-parameter" "同じパラメーターのオートメーションを一つにまとめてください。"
   , concatMap (validateAutomation (projectLengthBeats project) path) (trackAutomation track)
   ] where path = at "tracks" (trackId track); parameters = map automationParameter (trackAutomation track)
 
-validatePatch :: Double -> Text -> Patch -> [DomainError]
-validatePatch tempo path patch = concat
+validatePatch :: Text -> Patch -> [DomainError]
+validatePatch path patch = concat
   [ r "attack" 0.001 10 (patchAttack patch), r "release" 0.005 20 (patchRelease patch)
   , r "cutoff" 20 20000 (patchCutoff patch), r "resonance" 0 1 (patchResonance patch)
   , r "tone" 0 1 (patchTone patch), r "delaySend" 0 1 (patchDelaySend patch)
@@ -145,12 +174,21 @@ validatePatch tempo path patch = concat
   , r "delayFeedback" 0 0.92 (patchDelayFeedback patch)
   , r "wobbleRate" Audio.wobbleRateMin Audio.wobbleRateMax (patchWobbleRate patch)
   , concat [r ("synth." <> name) lo hi value | (name,(lo,hi),value) <- Audio.synthPatchRanges (patchSynth patch)]
-  , check (patchDelayBeats patch * 60 / tempo > 4) (path <> ".patch.delayBeats") "delay-capacity" "ディレイの実時間は4秒以内にしてください。"
   ] where r name = range (path <> ".patch." <> name)
+
+validateDelayCapacity :: Clock.Timeline -> [Track] -> [DomainError]
+validateDelayCapacity timeline tracks = concat
+  [ check (patchDelayBeats (trackPatch track) * 60 / slowestBpm > 4)
+      (at "tracks" (trackId track) <> ".patch.delayBeats") "delay-capacity"
+      "最も遅い区間でもディレイの実時間が4秒以内になるよう指定してください。"
+  | track <- tracks ]
+  where
+    (_, firstBpm) :| changes = Clock.timelineFrameTempos timeline
+    slowestBpm = fromRational (foldl' min firstBpm (map snd changes))
 
 validateAutomation :: Beat -> Text -> Automation -> [DomainError]
 validateAutomation lengthBeats path automation =
-  check (length points > 4096 || positions /= sort (nub positions)) path "automation-order" "点は重複しない時刻順で4,096個以内にしてください。"
+  check (length points > 4096 || not (and (zipWith (<) positions (drop 1 positions)))) path "automation-order" "点は重複しない時刻順で4,096個以内にしてください。"
   ++ concat [check (pointBeat p < 0 || pointBeat p > lengthBeats) path "automation-time" "点を曲の範囲内に置いてください。"
     ++ range path lo hi (pointValue p) | p <- points]
   where parameter = automationParameter automation; points = automationPoints automation
@@ -201,7 +239,35 @@ validateClip project clip = concat
   , check (clipStart clip < 0 || clipLength clip <= 0 || clipStart clip + clipLength clip > projectLengthBeats project) path "clip-interval" "クリップを曲の範囲内に置いてください。"
   , range (path <> ".transpose") (-96) 96 (clipTranspose clip)
   , range (path <> ".gain") 0 2 (clipGain clip)
-  ] where path = at "clips" (clipId clip)
+  , check (length keys /= Set.size (Set.fromList keys)) (path <> ".edits") "duplicate-edit"
+      "同じ配置音に複数の個別編集があります。"
+  , concatMap validateEdit (clipEdits clip)
+  ] where
+      path = at "clips" (clipId clip)
+      keys = map editKey (clipEdits clip)
+      validateEdit (Omit _) = []
+      validateEdit (Override n) = validateWritten n
+      validateEdit (Inserted n) =
+        validateWritten n
+        ++ check (not (insertionKey (unId (noteId n)))) (path <> ".edits") "insert-id"
+          "挿入音のIDは + に続けて1〜20桁の数字を指定してください。"
+      validateWritten n = validateNote (path <> ".edits") (clipLength clip) n
+        ++ check (not (fitsOccurrenceTime (noteStart n) && fitsOccurrenceTime (noteDuration n)))
+          (path <> ".edits") "edit-precision" "保存できる精度を超えています。より簡単な分数で指定してください。"
+      insertionKey key = case Text.stripPrefix "+" key of
+        Just digits -> not (Text.null digits) && Text.length digits <= 20
+          && Text.all (\c -> c >= '0' && c <= '9') digits
+        Nothing -> False
+
+validateTargets :: Clip -> [Note] -> [DomainError]
+validateTargets clip source =
+  [ DomainError (at "clips" (clipId clip) <> ".edits") "orphan-edit"
+      ("編集対象の配置音 " <> unId key <> " がありません。音型や長さを戻すか、個別編集を解除してください。")
+  | edit <- clipEdits clip, key <- target edit, Set.notMember key sourceKeys ]
+  where
+    sourceKeys = Set.fromList (map noteId source)
+    target (Inserted _) = []
+    target edit = [editKey edit]
 
 validateResolvedPattern :: ResolvedPattern -> [DomainError]
 validateResolvedPattern patternValue = check (resolvedPatternLength patternValue <= 0 || resolvedPatternLength patternValue > 4096)
@@ -303,21 +369,37 @@ randomUnit :: Text -> Double
 randomUnit value = fromIntegral (hash `mod` 1000000) / 1000000
   where hash = Text.foldl' (\acc c -> (acc `xor` fromIntegral (fromEnum c)) * 1099511628211) (1469598103934665603 :: Word64) value
 
-resolveClip :: Tuning -> Map.Map Id ResolvedPattern -> Clip -> [ResolvedNote]
-resolveClip tuning patterns clip = case Map.lookup (clipPatternId clip) patterns of
+-- | Occurrences before individual edits, in local clip time and pitch. Accept
+-- a compiled project so even very short repeats have a bounded expansion.
+clipSources :: Compilation -> [(Clip,[Note])]
+clipSources compiled =
+  [(clip,placePattern table clip) | clip <- projectClips (compiledProject compiled)]
+  where table = Map.fromList [(resolvedPatternId p,p) | p <- resolvedPatterns (compiledResolved compiled)]
+
+placePattern :: Map.Map Id ResolvedPattern -> Clip -> [Note]
+placePattern patterns clip = case Map.lookup (clipPatternId clip) patterns of
   Nothing -> []
   Just patternValue | null (resolvedPatternNotes patternValue) -> []
   Just patternValue ->
-    [ ResolvedNote (Id (unId (clipId clip) <> "/" <> unId (noteId n) <> "/" <> text cycleIndex))
-        (clipTrackId clip) (clipId clip) (clipStart clip + localStart)
-        (min (noteDuration n) (clipLength clip - localStart)) pitch (frequencyFor tuning pitch)
-        (noteVelocity n * clipGain clip)
+    [ n { noteId = Id (unId (noteId n) <> "/" <> text cycleIndex)
+        , noteStart = localStart, noteDuration = min (noteDuration n) (clipLength clip - localStart) }
     | cycleIndex <- [0 .. ceiling (clipLength clip / resolvedPatternLength patternValue) - 1 :: Integer]
     , n <- resolvedPatternNotes patternValue
     , let localStart = fromInteger cycleIndex * resolvedPatternLength patternValue + noteStart n
     , localStart < clipLength clip
-    , let pitch = notePitch n + clipTranspose clip
     ]
+
+resolveClip :: Tuning -> Clip -> [Note] -> [ResolvedNote]
+resolveClip tuning clip source = map resolve (untouched ++ written)
+  where
+    edits = clipEdits clip
+    touched = Set.fromList (map editKey edits)
+    untouched = filter (\n -> Set.notMember (noteId n) touched) source
+    written = [n | Override n <- edits] ++ [n | Inserted n <- edits]
+    resolve n = ResolvedNote (Id (unId (clipId clip) <> "/" <> unId (noteId n)))
+      (clipTrackId clip) (clipId clip) (clipStart clip + noteStart n)
+      (noteDuration n) pitch (frequencyFor tuning pitch) (noteVelocity n * clipGain clip)
+      where pitch = notePitch n + clipTranspose clip
 
 materialize :: Project -> Id -> Either [DomainError] Compilation
 materialize project target = do

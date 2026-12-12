@@ -1,0 +1,9 @@
+{
+  "scope": {"trackId": "bronze-bell", "start": 8, "end": 12},
+  "operations": [
+    {"op": "set", "id": "score.clip.2/score.note.2.2/0", "velocity": 0.62},
+    {"op": "delete", "id": "score.clip.2/score.note.2.4/0"},
+    {"op": "insert", "clipId": "score.clip.2", "start": 10.625, "duration": 0.35, "pitch": 67.375, "velocity": 0.82},
+    {"op": "automation", "parameter": "pan", "points": [{"beat": 9, "value": -0.5}, {"beat": 11, "value": 0.5}]}
+  ]
+}

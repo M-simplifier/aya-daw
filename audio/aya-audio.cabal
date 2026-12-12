@@ -1,6 +1,6 @@
 cabal-version: 3.0
 name: aya-audio
-version: 0.2.0
+version: 0.3.0
 build-type: Simple
 license: MIT
 license-file: LICENSE
@@ -20,12 +20,16 @@ source-repository head
 
 library
   hs-source-dirs: .
-  exposed-modules: Aya.Audio, Aya.Audio.Types
+  exposed-modules: Aya.Audio, Aya.Audio.Types, Aya.Audio.Mix, Aya.Audio.Wave
   other-modules:
+    Aya.Audio.Mix.Graph
+    Aya.Audio.Mix.DSP
+    Aya.Audio.Mix.Runtime
+    Aya.Audio.Stream
+    Aya.Audio.Voices
     Aya.Audio.Plan
     Aya.Audio.Kernel
     Aya.Audio.Native
-    Aya.Audio.Wave
     Aya.Audio.Wobble
     Aya.Audio.Synth
     Aya.Audio.Oscillator
@@ -51,7 +55,7 @@ test-suite audio-tests
   type: exitcode-stdio-1.0
   hs-source-dirs: tests
   main-is: Main.hs
-  build-depends: base >=4.22 && <4.23, aya-audio ==0.2.0,
+  build-depends: base >=4.22 && <4.23, aya-audio ==0.3.0,
     text >=2.1 && <2.2, vector >=0.13 && <0.14
   default-language: GHC2021
   ghc-options: -threaded -rtsopts -with-rtsopts=-N1
