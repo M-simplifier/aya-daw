@@ -147,11 +147,36 @@ function renderPairs(exe, ffmpeg, scratch) {
   return pairs;
 }
 
+// Keep the shipped 16-bit preview byte-for-byte, including its loop boundary.
+// The diagram consumes the same offsets that a player reads from the manifest.
+function renderPrism(exe, scratch) {
+  const input = file => path.join(repo,'examples',file);
+  const project = path.join(scratch,'prism.aya');
+  const bundle = path.join(scratch,'prism');
+  run(exe,['build', input('prism.score.json'),project]);
+  const manifest = JSON.parse(run(exe,['loop',project,input('prism.loop.json'),bundle]));
+  assert.equal(manifest.projectId,'prism');
+  assert.equal(manifest.lengthFrames,16*48000);
+  const wav = readFileSync(path.join(bundle,'preview.wav'));
+  assert.equal(wav.length,44+4*manifest.lengthFrames);
+  writeFileSync(path.join(assets,'prism.wav'),wav);
+  return {
+    sha256:hash(wav), score:hash(sample('prism.score.json')), request:hash(sample('prism.loop.json')),
+    sampleRate:manifest.sampleRate, points:manifest.preview.points
+  };
+}
+
 function update(exe, ffmpeg) {
   const scratch = mkdtempSync(path.join(tmpdir(), 'aya-site-'));
   try {
     assert.equal(run(exe,['--version']).toString().trim(),version,'Use the matching aya-score binary');
     mkdirSync(assets, {recursive:true});
+    const prism = renderPrism(exe,scratch);
+    if (ffmpeg === '--prism') {
+      const media = JSON.parse(read('media-sources.json'));
+      writeFileSync(path.join(assets,'media-sources.json'), json({...media,version,prism}));
+      return;
+    }
     const music = {};
     writeFileSync(path.join(scratch, 'aurora.score.json'), sample('aurora.score.json'));
     music.aurora = render(exe, ffmpeg, 'aurora', scratch);
@@ -174,7 +199,7 @@ function update(exe, ffmpeg) {
       orbit:tmp('orbit.wav'),straight:tmp('straight.wav'),swell:tmp('second-swell.wav')
     }));
     const screenshots = ['aya-studio.jpg','aya-ai.jpg','aya-mixer.jpg'].map(file=>({file,sha256:assetHash(file)}));
-    writeFileSync(path.join(assets, 'media-sources.json'), json({version, screenshots, music}));
+    writeFileSync(path.join(assets, 'media-sources.json'), json({version, screenshots, music, prism}));
   } finally {
     rmSync(scratch, {recursive:true,force:true});
   }
@@ -182,6 +207,6 @@ function update(exe, ffmpeg) {
 
 if (path.resolve(process.argv[1]) === here) {
   const [, , exe, ffmpeg = 'ffmpeg'] = process.argv;
-  if (!exe) throw Error('Usage: node site/scripts/media.mjs AYA-SCORE [FFMPEG]');
+  if (!exe) throw Error('Usage: node site/scripts/media.mjs AYA-SCORE [FFMPEG | --prism]');
   update(exe, ffmpeg);
 }

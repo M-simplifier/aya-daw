@@ -32,6 +32,14 @@ With a range-capable HTTP server,
 compares all four served pages, requests one MP3 frame from each recording and
 checks score downloads. Use the actual preview URL for a local server.
 
+## The Prism loop
+
+Run `node site/scripts/media.mjs .work/release-bin/aya-score.exe --prism`
+to update just the stereo PCM16 loop and its waypoint data. Then regenerate
+the HTML. `node site/check.mjs --prism dist/Prism.wav` checks the release
+file against the exact bytes served to listeners. At 12 seconds the triangle
+should show 20% piano, 45% rhythm and 35% full mix. Try Repeat across the end.
+
 ## Refresh the recordings
 
 Use the matching release build of `aya-score` and a local FFmpeg installation

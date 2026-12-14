@@ -2,7 +2,10 @@
 -- | One musical period in several interchangeable orchestrations. Each is
 -- a complete mix: nonlinear sends, inserts and bus dynamics are evaluated
 -- afresh. At playback interpolate between files at the same frame offset.
-module Aya.Loop (LoopRequest, loopSchema, loopBundle) where
+module Aya.Loop
+  ( LoopRequest, loopSchema, loopBundle
+  , LoopPlan, planLoop, loopReport, loopWaveBytes, writeLoop
+  ) where
 
 import qualified Aya.Audio as Audio
 import Aya.Audio.Wave (quantizePCM24)
@@ -11,7 +14,7 @@ import qualified Aya.Conductor as Clock
 import Aya.Export.Bundle (writeBundle)
 import Aya.Export.Region
 import Aya.Export.Request (RangeSpec, TailSpec(..), WaveFormat(PCM16), fields, rangeSchema, tailSchema)
-import Aya.Export.Wave (WaveLayout, layoutWave, writeWaveHeader, writeSpool, foldTailBlock)
+import Aya.Export.Wave (WaveLayout, layoutWave, waveBytes, writeWaveHeader, writeSpool, foldTailBlock)
 import Aya.Loop.Level
 import Aya.Loop.Preview
 import Aya.Project (DomainError, projectId, projectLengthBeats, problem)
@@ -19,6 +22,7 @@ import Control.Monad (forM_, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Trans.Except (ExceptT(..), runExceptT, throwE)
 import Data.Aeson (FromJSON(..), Value, object, (.=), (.:), (.:!), (.!=))
+import Data.Aeson.Types (Pair)
 import Data.Bifunctor (first)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.List.NonEmpty (NonEmpty(..))
@@ -73,8 +77,13 @@ loopSchema = object
 -- a PCM header with a different period, or a signed tail length.
 data Period = Period !FrameSpan !Fold !WaveLayout
 
-prepare :: Compilation -> Audio.AudioPlan -> LoopRequest -> Either [DomainError] (Period, Maybe Route)
-prepare score plan (LoopRequest db range requested states path) = do
+-- The admitted snapshot is also the render input. Planning uses the real
+-- header and resolved clock, without touching the filesystem or running DSP.
+data LoopPlan = LoopPlan !Compilation !Audio.AudioPlan !Period !Double !(NonEmpty State) !(Maybe Route)
+
+planLoop :: Compilation -> Audio.AudioPlan -> LoopRequest -> Either [DomainError] LoopPlan
+planLoop score plan (LoopRequest db range requested states path) = do
+  first (problem "audioPlan" "audio" . Audio.audioErrorMessage) (Audio.validateAudioPlan plan)
   let nominal = Audio.planLengthFrames plan
       timeline = compiledTimeline score
       available = Set.fromList (map Audio.trackId (Audio.planTracks plan))
@@ -100,7 +109,7 @@ prepare score plan (LoopRequest db range requested states path) = do
   foldSpec <- resolveFold plan span' (Just (TailSpec size (Just (maybe 0 id fade))))
   layout <- first (problem "range" "riff-size") (layoutWave PCM16 period [] False)
   route <- traverse (resolvePath timeline span' ("master" : [name | State name _ <- states])) path
-  pure (Period span' foldSpec layout,route)
+  pure (LoopPlan score plan (Period span' foldSpec layout) db (State "master" [] :| states) route)
 
 filename :: Text -> FilePath
 filename "master" = "master.wav"
@@ -148,37 +157,57 @@ bounce (Period selected foldSpec _) source scratch (State name mute) =
                   , Audio.planNotes = notesBefore end source }
 
 loopBundle :: FilePath -> Compilation -> Audio.AudioPlan -> LoopRequest -> IO (Either [DomainError] Value)
-loopBundle output score plan request@(LoopRequest db _ _ states _) = case prepare score plan request of
+loopBundle output score plan request = case planLoop score plan request of
   Left errors -> pure (Left errors)
-  Right (period@(Period selected foldSpec layout),route) -> writeBundle output $ \folder scratch -> runExceptT $ do
-    let allStates = State "master" [] :| states
-        frames = spanLength selected
-        deliver envelope (State key muted, meter) = do
+  Right prepared -> writeLoop output prepared
+
+loopWaveBytes :: LoopPlan -> Integer
+loopWaveBytes (LoopPlan _ _ (Period _ _ layout) _ states route) =
+  waveBytes layout * (toInteger (NE.length states) + maybe 0 (const 1) route)
+
+loopReport :: LoopPlan -> Value
+loopReport prepared@(LoopPlan _ _ (Period selected _ _) _ states _) = object $
+  description prepared ++
+  [ "scratchBytes" .= (16 * toInteger (spanLength selected) * toInteger (NE.length states))
+  , "files" .= [object (fileInfo (spanLength selected) state) | state <- NE.toList states]
+  ]
+
+description :: LoopPlan -> [Pair]
+description prepared@(LoopPlan score _ (Period selected foldSpec _) db _ route) =
+  [ "schemaVersion" .= (1 :: Int), "projectId" .= projectId (compiledProject score)
+  , "sampleRate" .= Audio.sampleRate, "channels" .= (2 :: Int), "bitsPerSample" .= (16 :: Int)
+  , "lengthFrames" .= spanLength selected, "startFrame" .= firstFrame selected, "endFrameExclusive" .= endFrame selected
+  , "tailFrames" .= tailFrames foldSpec, "fadeFrames" .= fadeFrames foldSpec
+  , "rmsDbfs" .= db, "wavBytes" .= loopWaveBytes prepared
+  , "mix" .= ("Interpolate at a common frame index with nonnegative weights summing to one." :: Text)
+  , "markers" .= cueOffsets (compiledTimeline score) selected
+  , "beats" .= beatOffsets (compiledTimeline score) selected, "preview" .= fmap previewInfo route
+  ]
+
+fileInfo :: Audio.Frame -> State -> [Pair]
+fileInfo frames (State key muted) =
+  ["id" .= key, "name" .= filename key, "mute" .= muted, "frames" .= frames]
+
+writeLoop :: FilePath -> LoopPlan -> IO (Either [DomainError] Value)
+writeLoop output prepared@(LoopPlan _ plan period@(Period selected _ layout) db allStates route) =
+  writeBundle output $ \folder scratch -> runExceptT $ do
+    let frames = spanLength selected
+        deliver envelope (state@(State key _), meter) = do
           let file = filename key
           result <- withBinaryFile (scratch </> file) ReadMode $ \src ->
             withBinaryFile (folder </> file) WriteMode $ \dest -> do
               writeWaveHeader layout dest
               encodePeriod frames envelope meter src dest
-          pure $ object
-            [ "id" .= key, "name" .= file, "mute" .= muted, "frames" .= frames
-            , "foldedRms" .= measuredRms meter, "samplePeak" .= outputPeak result
+          pure $ object $ fileInfo frames state ++
+            [ "foldedRms" .= measuredRms meter, "samplePeak" .= outputPeak result
             , "rms" .= outputRms result
             , "seamStep" .= object ["left" .= seamLeft result, "right" .= seamRight result]
             ]
     meters <- traverse (ExceptT . bounce period plan scratch) allStates
     envelope <- either (throwE . problem "master" "level") pure (link db meters)
     files <- liftIO (traverse (deliver envelope) (NE.zip allStates meters))
-    preview <- liftIO (traverse (renderPreview layout folder filename) route)
-    pure $ object
-      [ "schemaVersion" .= (1 :: Int), "projectId" .= projectId (compiledProject score)
-      , "sampleRate" .= Audio.sampleRate, "channels" .= (2 :: Int), "bitsPerSample" .= (16 :: Int)
-      , "lengthFrames" .= frames, "startFrame" .= firstFrame selected, "endFrameExclusive" .= endFrame selected
-      , "tailFrames" .= tailFrames foldSpec, "fadeFrames" .= fadeFrames foldSpec
-      , "rmsDbfs" .= db, "files" .= files
-      , "mix" .= ("Interpolate at a common frame index with nonnegative weights summing to one." :: Text)
-      , "markers" .= cueOffsets (compiledTimeline score) selected
-      , "beats" .= beatOffsets (compiledTimeline score) selected, "preview" .= preview
-      ]
+    liftIO (mapM_ (renderPreview layout folder filename) route)
+    pure $ object ("files" .= files : description prepared)
 
 cueOffsets :: Clock.Timeline -> FrameSpan -> [Value]
 cueOffsets timeline (FrameSpan start end) =

@@ -1,0 +1,16 @@
+{
+  "rmsDbfs": -18,
+  "states": [
+    {"id": "felt", "mute": ["low", "kick", "rim", "air", "glass", "halo"]},
+    {"id": "pulse", "mute": ["glass", "halo"]}
+  ],
+  "path": {
+    "unit": "beats",
+    "points": [
+      [0, "felt"], [4, "felt"], [10, "pulse"], [12, "pulse"],
+      [16, "master"], [20, "master"],
+      [24, {"felt": 20, "pulse": 45, "master": 35}],
+      [30, "felt"]
+    ]
+  }
+}

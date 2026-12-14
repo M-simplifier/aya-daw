@@ -19,7 +19,7 @@
   <link rel="icon" href="../assets/mark.svg">
   <link rel="stylesheet" href="../style.css">
   <script defer src="../main.js"></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.4.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.5.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
 </head>
 <body class="music">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -39,9 +39,10 @@
   <section class="cover orbit" id="listen" aria-labelledby="headline" data-orbit="[{&quot;at&quot;:0,&quot;length&quot;:16,&quot;period&quot;:16,&quot;heads&quot;:[[],[]]},{&quot;at&quot;:16,&quot;length&quot;:32,&quot;period&quot;:32,&quot;heads&quot;:[[[[0,0],[6,8],[13,16],[22,24],[32,32]]],[[[0,0],[8,6],[16,13],[24,22],[32,32]]]]},{&quot;at&quot;:48,&quot;length&quot;:32,&quot;period&quot;:16,&quot;heads&quot;:[[[[0,0],[6.5,6],[10.5,10],[16,16]],[[0,0],[3,4],[6,8],[11,12],[16,16]]],[[[0,0],[4,3],[8,6],[12,11],[16,16]],[[0,0],[6,6.5],[10,10.5],[16,16]]]]},{&quot;at&quot;:80,&quot;length&quot;:8,&quot;period&quot;:8,&quot;heads&quot;:[[],[]]}]">
     <div class="wrap twin">
       <div class="story">
-        <p class="tag">Open-source music studio for Windows <span>/</span> v0.4.0</p>
+        <p class="tag">Open-source music studio for Windows <span>/</span> v0.5.0</p>
         <h1 id="headline">Two Clocks,<br>One Star.</h1>
         <p class="lead">Two pianists share a score. Eight seconds in, the left piano races ahead. The right lingers. Can you hear them meet again?</p>
+        <a class="link-to-score" href="#prism">New · Hear the shifting mix in Prism ↓</a>
       </div>
       <figure class="orbits">
         <svg aria-hidden="true" class="dials" viewBox="0 0 700 418">
@@ -137,6 +138,54 @@
   </div>
         <a class="link-to-score" href="../en/developers/#weave">Build the clocks in Aya →</a>
       </div>
+    </div>
+  </section>
+  <section id="prism" class="prism" aria-labelledby="prism-title">
+    <div class="wrap prism-grid">
+      <div>
+        <p class="tag">Aya 0.5.0 <span>/</span> Prism</p>
+        <h2 id="prism-title">Keep the piano.<br>Change the scene.</h2>
+        <p class="lead">Bass and drums join the piano. Eight seconds in, glass rings above it. At sixteen seconds the first note comes round again. In a game you can let the player’s position choose the blend.</p>
+
+  <div class="player" data-player>
+    <audio preload="none" controls src="../assets/prism.wav" aria-label="Prism"></audio>
+    <div class="transport" hidden>
+      <button type="button" class="toggle" data-title="Prism" aria-label="Play · Prism"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path class="start" d="M6 3v18l15-9Z"/><path class="pause" d="M5 4h5v16H5ZM14 4h5v16h-5Z"/></svg></button>
+      <div class="timeline">
+        <div class="track-title"><strong>Prism</strong><span class="clock">0:00 / 0:16</span></div>
+        <input type="range" min="0" max="100" value="0" step=".1" disabled aria-label="Position · Prism">
+      </div>
+    </div>
+    <p class="warning" role="status" hidden>Playback failed. <a href="../assets/prism.wav" download>Download WAV</a></p>
+  </div>
+        <div class="prism-tools">
+          <button type="button" hidden aria-pressed="false" data-repeat>↻ Repeat</button>
+          <a href="../assets/prism.wav" download="Prism.wav">WAV ↓</a>
+          <a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/prism.score.json">Score</a>
+          <a href="../en/developers/#loop">Make the loop →</a>
+        </div>
+      </div>
+      <figure data-blend="[[0,92,280,100,0,0],[2,92,280,100,0,0],[5,288,52,0,100,0],[6,288,52,0,100,0],[8,484,280,0,0,100],[10,484,280,0,0,100],[12,317.4,177.4,20,45,35],[15,92,280,100,0,0],[16,92,280,100,0,0]]">
+        <svg viewBox="0 0 576 344" aria-hidden="true">
+          <defs><linearGradient id="spectrum"><stop stop-color="#ffc979"/><stop offset=".5" stop-color="#9cebd5"/><stop offset="1" stop-color="#bba8ff"/></linearGradient></defs>
+          <g stroke="url(#spectrum)" fill="none">
+            <path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(1) translate(-288 -204)" opacity=".34"/><path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(0.84) translate(-288 -204)" opacity=".34"/><path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(0.68) translate(-288 -204)" opacity=".34"/><path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(0.52) translate(-288 -204)" opacity=".34"/><path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(0.36) translate(-288 -204)" opacity=".34"/><path d="M92 280 288 52 484 280Z" transform="translate(288 204) scale(0.2) translate(-288 -204)" opacity=".34"/>
+            <polyline points="92,280 92,280 288,52 288,52 484,280 484,280 317.4,177.4 92,280 92,280" stroke-width="3"/>
+          </g>
+
+    <circle cx="92" cy="280" r="8" fill="#ffc979"/>
+    <text x="92" y="321" text-anchor="middle" fill="#ffc979">Piano</text>
+    <circle cx="288" cy="52" r="8" fill="#9cebd5"/>
+    <text x="288" y="23" text-anchor="middle" fill="#9cebd5">+ Rhythm</text>
+    <circle cx="484" cy="280" r="8" fill="#bba8ff"/>
+    <text x="484" y="321" text-anchor="middle" fill="#bba8ff">Full mix</text>
+          <g data-cursor transform="translate(92 280)">
+            <circle r="22" fill="#fff" opacity=".13"/><circle r="12" fill="#fff" stroke="#18192d" stroke-width="3"/>
+          </g>
+        </svg>
+        <figcaption>Each corner represents one complete mix.</figcaption>
+        <div class="shares" hidden><span style="color:#ffc979">Piano <b></b></span><span style="color:#9cebd5">+ Rhythm <b></b></span><span style="color:#bba8ff">Full mix <b></b></span></div>
+      </figure>
     </div>
   </section>
   <section class="tide wrap" id="swell" aria-labelledby="swell-title">
@@ -246,9 +295,9 @@
           <button type="button" data-jump="0"><span>0:00</span> Chime</button><button type="button" data-jump="18.2"><span>0:18.2</span> Voice</button><button type="button" data-jump="154.6"><span>2:34.6</span> Final chimes</button>
         </div>
         <div class="files">
-          <a href="https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.aya"><svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg> Edit in Aya <span>.aya</span></a>
+          <a href="https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/aurora.aya"><svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg> Edit in Aya <span>.aya</span></a>
           <a href="../assets/aurora.score.json" download>Score JSON</a>
-          <a href="https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.wav">WAV <span>24 bit</span></a>
+          <a href="https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/aurora.wav">WAV <span>24 bit</span></a>
         </div>
       </div>
     </div>
@@ -404,8 +453,8 @@
     <div>
       <p class="tag">03 <span>/</span> Get started</p>
       <h2 id="start-title">Make it yours.</h2>
-      <a class="button" href="https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/Aya-Windows-x64.zip"><svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg> Download for Windows</a>
-      <p class="small">v0.4.0 · Windows x64 · ZIP · <a href="https://github.com/M-simplifier/aya-daw/releases/tag/v0.4.0">Release notes</a></p>
+      <a class="button" href="https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/Aya-Windows-x64.zip"><svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg> Download for Windows</a>
+      <p class="small">v0.5.0 · Windows x64 · ZIP · <a href="https://github.com/M-simplifier/aya-daw/releases/tag/v0.5.0">Release notes</a></p>
       <p class="small">The editor is in Japanese. Audio output uses WASAPI at 48 kHz stereo.</p>
     </div>
     <ol>

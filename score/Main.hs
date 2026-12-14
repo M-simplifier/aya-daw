@@ -81,6 +81,10 @@ main = do
     ["preview", input, request, settings, out] -> run (preview input request settings out)
     ["perform", input, rules, events, out] -> run (perform input rules events out)
     ["export", input, settings, out] -> run (loadProject input >>= export settings out)
+    ["loop", input, request] -> run $ do
+      settings <- readJSON "loop" mebibyte request
+      (compilation, plan) <- loadProject input
+      Loop.loopReport <$> liftValidation (Loop.planLoop compilation plan settings)
     ["loop", input, request, out] -> run $ do
       settings <- readJSON "loop" mebibyte request
       (compilation, plan) <- loadProject input
@@ -115,7 +119,7 @@ usage = unlines
   , "  aya-score merge PROJECT.aya MERGE.json"
   , "  aya-score weave PROJECT.aya PARTS.json OUT.aya"
   , "  aya-score audition PROJECT.aya REQUEST.json NEW_DIR"
-  , "  aya-score loop PROJECT.aya REQUEST.json NEW_DIR    Aligned PCM16 loop mixes"
+  , "  aya-score loop PROJECT.aya REQUEST.json [NEW_DIR]  Plan or write aligned PCM16 loops"
   , "  aya-score field render INPUT.json OUTPUT.wav [GROUP]"
   , "  aya-score field help"
   , "  aya-score apply PROJECT.aya PROPOSAL.json OUT.aya"

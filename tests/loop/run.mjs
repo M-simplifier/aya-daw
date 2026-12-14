@@ -46,7 +46,19 @@ function issue(req, output, source='音.aya', ok=true) {
   save('loop.json',req);
   return call(['loop',source,'loop.json',output],ok);
 }
+save('loop.json',request);
+const before = readdirSync(cwd);
+const plan = run('loop','音.aya','loop.json');
+assert.deepEqual(readdirSync(cwd),before);
+assert.equal(plan.wavBytes,5*(44+4*n));
+assert.equal(plan.scratchBytes,4*16*n);
 const manifest = issue(request,'一周');
+for(const [key,value] of Object.entries(plan)) {
+  if(key !== 'scratchBytes' && key !== 'files') assert.deepEqual(manifest[key],value,key);
+}
+assert.deepEqual(plan.files,manifest.files.map(({id,name,mute,frames})=>({id,name,mute,frames})));
+assert.equal(manifest.wavBytes,readdirSync(join(cwd,'一周')).filter(f=>f.endsWith('.wav'))
+  .reduce((size,name)=>size+load('一周/'+name).length,0));
 assert.deepEqual(manifest,json('一周/manifest.json'));
 assert.equal(manifest.lengthFrames,n);
 assert.ok(n % 240 !== 0 && manifest.tailFrames > n);
@@ -123,6 +135,26 @@ for (let k=1;k<points.length;k++) {
   }
 }
 
+// Dot the signed samples with each endpoint first. Interpolate these exact
+// sums last, independently of the renderer's per-input weight ramps.
+const first = {master:23,solo:51,empty:26};
+const second = {solo:39,copy:61};
+const route = [[0,first],[4097,first],[16382,second],[n-2,'empty'],[n-1,'solo']];
+const blend = issue({...request,path:{unit:'frames',points:route}},'blend');
+const weighted = readMix('blend/preview.wav');
+const closed = [...route,[n,first]];
+assert.deepEqual(blend.preview.points,closed.map(([offsetFrame,state])=>({offsetFrame,state})));
+function dot(position, mix) {
+  const shares = typeof mix==='string' ? {[mix]:100} : mix;
+  return Object.entries(shares).reduce((sum,[key,weight])=>sum+weight*mixes[key].readInt16LE(position),0);
+}
+for(let k=1;k<closed.length;k++) {
+  const [a,from]=closed[k-1], [b,to]=closed[k];
+  for(let f=a;f<b;f++) for(const p of [4*f,4*f+2]) {
+    const expected=Math.round(((b-f)*dot(p,from)+(f-a)*dot(p,to))/(100*(b-a)));
+    if(weighted.readInt16LE(p)!==expected) assert.fail('multi-way preview mismatch at '+p);
+  }
+}
 const again = issue({...request,states:states.toReversed(),path:undefined},'again');
 assert.equal(again.preview,null);
 assert.ok(!existsSync(join(cwd,'again/preview.wav')));
@@ -176,6 +208,11 @@ reject({path:{unit:'beats',points:[[0,'solo']]}},'unknown-state');
 reject({path:{unit:'beats',points:[[1,'master']]}},'start');
 reject({path:{unit:'seconds',points:[[0,'master'],[0.000001,'master']]}},'order');
 reject({path:{unit:'beats',points:[[0,'master'],[4,'master']]}},'order');
+for(const bad of [{},{solo:99},{solo:100,empty:0},{solo:-1,master:101},{solo:33,master:68}])
+  reject({states,path:{unit:'beats',points:[[0,bad]]}},'weights');
+reject({states,path:{unit:'beats',points:[[0,{solo:99.5,empty:0.5}]]}});
+reject({states,path:{unit:'beats',points:[[0,{solo:30,missing:70}]]}},'unknown-state');
+assert.equal(call(['loop','音.aya','loop.json'],false),'unknown-state');
 const quiet = json('音.aya');
 quiet.project.tracks.forEach(t=>{t.mute=true;});
 save('quiet.aya',quiet);
@@ -188,4 +225,4 @@ save('loud.json',loud);
 run('build','loud.json','loud.aya');
 reject({},'clipping','loud.aya');
 assert.ok(!readdirSync(cwd).some(f=>f.startsWith('.aya-export-')));
-console.log({frames:n,folded:manifest.tailFrames,pcmCodesCompared:6*n,aligned:true});
+console.log({frames:n,folded:manifest.tailFrames,pcmCodesCompared:8*n,aligned:true});

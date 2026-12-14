@@ -5,6 +5,7 @@ import { version, site } from './media.mjs';
 import { choices, circuit, firstVoice } from './music.mjs';
 import { grid, star } from './score-art.mjs';
 import { guide } from './guide.mjs';
+import { prism } from './prism.mjs';
 import { clocks, tide } from './clocks.mjs';
 
 const base = 'https://m-simplifier.github.io/aya-daw/';
@@ -20,9 +21,9 @@ const mark = `<svg viewBox="0 0 48 38" width="37" height="32" fill="none" stroke
 const download = '<svg viewBox="0 0 20 20" width="17" height="17" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>';
 const arrow = '<span aria-hidden="true">↗</span>';
 const play = '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path class="start" d="M6 3v18l15-9Z"/><path class="pause" d="M5 4h5v16H5ZM14 4h5v16h-5Z"/></svg>';
-const track = (t, name, root, title, time = '') => `
+const track = (t, name, root, title, time = '', format = 'mp3') => `
   <div class="player" data-player>
-    <audio preload="none" controls src="${root}assets/${name}.mp3" aria-label="${title}"></audio>
+    <audio preload="none" controls src="${root}assets/${name}.${format}" aria-label="${title}"></audio>
     <div class="transport" hidden>
       <button type="button" class="toggle" data-title="${title}" aria-label="${t('再生','Play')} · ${title}">${play}</button>
       <div class="timeline">
@@ -30,7 +31,7 @@ const track = (t, name, root, title, time = '') => `
         <input type="range" min="0" max="100" value="0" step=".1" disabled aria-label="${t('再生位置','Position')} · ${title}">
       </div>
     </div>
-    <p class="warning" role="status" hidden>${t('再生できません。','Playback failed.')} <a href="${root}assets/${name}.mp3" download>${t('MP3を保存','Download MP3')}</a></p>
+    <p class="warning" role="status" hidden>${t('再生できません。','Playback failed.')} <a href="${root}assets/${name}.${format}" download>${t(format.toUpperCase()+'を保存','Download '+format.toUpperCase())}</a></p>
   </div>`;
 
 function home({t, root, assets, dev}) {
@@ -42,6 +43,7 @@ function home({t, root, assets, dev}) {
   ];
   return `<main id="main">
   ${clocks({t,version,root,assets,dev,track})}
+  ${prism({t,root,version,dev,track,source})}
   ${tide({t,root,assets,dev,track})}
   <section class="cover archive" aria-labelledby="chime-title" id="aurora">
     <div class="wrap sleeve">

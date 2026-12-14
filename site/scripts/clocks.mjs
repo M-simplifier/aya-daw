@@ -150,6 +150,7 @@ export function clocks({t,version,root,assets,dev,track}) {
         <p class="tag">${t('Windows用のオープンソースDAW','Open-source music studio for Windows')} <span>/</span> v${version}</p>
         <h1 id="headline">${t('二つの時計、<br>一つの星。','Two Clocks,<br>One Star.')}</h1>
         <p class="lead">${t('左右のピアノが同じ譜面を弾きます。<span>8秒後、</span>左は先へ、右はゆっくり。二人が同じ音に戻る瞬間を聴き取れますか。','Two pianists share a score. Eight seconds in, the left piano races ahead. The right lingers. Can you hear them meet again?')}</p>
+        <a class="link-to-score" href="#prism">${t('新曲「Prism」で編成の変化を聴く','New · Hear the shifting mix in Prism')} ↓</a>
       </div>
       <figure class="orbits">
         ${dials()}

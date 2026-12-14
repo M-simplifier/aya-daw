@@ -19,7 +19,7 @@
   <link rel="icon" href="../assets/mark.svg">
   <link rel="stylesheet" href="../style.css">
   <script defer src="../main.js"></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.4.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.5.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
 </head>
 <body class="technical">
 <a class="skip-link" href="#main">本文へ</a>
@@ -39,7 +39,7 @@
   <section class="cover tech-cover">
     <div class="wrap demonstration">
       <div>
-      <p class="tag">Aya <span>/</span> 開発者ガイド <span>/</span> v0.4.0</p>
+      <p class="tag">Aya <span>/</span> 開発者ガイド <span>/</span> v0.5.0</p>
       <h1>一つの「ファ」が、<br>二度鳴るまで。</h1>
       <p class="lead">『二つの時計、一つの星』では、同じ位置に書いたファが、左のピアノで14.5秒、右のピアノで約17.33秒に鳴ります。24秒では二人の拍がぴたりとそろいます。Haskellでこの時間差を作ってみましょう。</p>
       <p class="hero-links"><a href="../#listen">ピアノを聴き比べる →</a><a href="https://github.com/M-simplifier/aya-daw">GitHub <span aria-hidden="true">↗</span></a></p>
@@ -368,6 +368,16 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
         </div>
       </div>
       <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/perform.rules.json">examples/perform.rules.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/performance.md">イベントと規則 <span aria-hidden="true">↗</span></a></p>
+      <h3 id="loop">16秒のピアノを途切れずに鳴らす</h3>
+      <p>「Prism」を書き出してみましょう。2行目で一周の長さとWAVの合計容量を確認し、3行目で新しいフォルダーにまとめます。</p>
+      <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>コピー</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe build examples/prism.score.json prism.aya
+.\aya-score.exe loop prism.aya examples/prism.loop.json
+.\aya-score.exe loop prism.aya examples/prism.loop.json my-prism</code></pre>
+  </figure>
+      <p>3本の演奏を同じフレームから読みます。12秒の位置でピアノだけの演奏を20%、リズム付きの演奏を45%、全奏を35%にすると、試聴版と同じ響きになります。MCPの <code>aya_loop</code> でも同じ設定を使えます。</p>
+      <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/prism.loop.json">prism.loop.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/loop.md">音量とループ位置 <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Loop/Preview.hs">Preview.hs <span aria-hidden="true">↗</span></a></p>
       <h3>合唱が入ると、伴奏も変わる</h3>
       <p>伴奏を A、鐘も鳴る演奏を B、そこに合唱を加えた演奏を C とします。ゲームで順に加える音は A、B−A、C−B です。合唱に反応して伴奏が少し小さくなる、その変化も C−B に入ります。</p>
       <figure class="listing">

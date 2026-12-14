@@ -171,6 +171,13 @@ export function guide({t, esc, root, assets, source, repository, arrow, comparis
         </div>
       </div>
       <p class="sources">${ref('examples/perform.rules.json')} ${ref('docs/performance.md',t('イベントと規則','Events and rules'))}</p>
+      <h3 id="loop">${t('16秒のピアノを途切れずに鳴らす','Loop a piano for sixteen seconds')}</h3>
+      <p>${t('「Prism」を書き出してみましょう。2行目で一周の長さとWAVの合計容量を確認し、3行目で新しいフォルダーにまとめます。','Build Prism, check the period and total WAV size on the second line, then render into a new directory on the third.')}</p>
+      ${ps(String.raw`.\aya-score.exe build examples/prism.score.json prism.aya
+.\aya-score.exe loop prism.aya examples/prism.loop.json
+.\aya-score.exe loop prism.aya examples/prism.loop.json my-prism`)}
+      <p>${t('3本の演奏を同じフレームから読みます。12秒の位置でピアノだけの演奏を20%、リズム付きの演奏を45%、全奏を35%にすると、試聴版と同じ響きになります。MCPの <code>aya_loop</code> でも同じ設定を使えます。','Read all three mixes at the same frame. At twelve seconds the preview blends 20% piano, 45% piano with rhythm and 35% full mix. Send the same request to <code>aya_loop</code> over MCP.')}</p>
+      <p class="sources">${ref('examples/prism.loop.json','prism.loop.json')} ${ref('docs/loop.md',t('音量とループ位置','Levels and loop points'))} ${ref('src/Aya/Loop/Preview.hs','Preview.hs')}</p>
       <h3>${t('合唱が入ると、伴奏も変わる','When the choir comes in, the band changes too')}</h3>
       <p>${t('伴奏を A、鐘も鳴る演奏を B、そこに合唱を加えた演奏を C とします。ゲームで順に加える音は A、B−A、C−B です。合唱に反応して伴奏が少し小さくなる、その変化も C−B に入ります。','Call the band A, the band with bells B and the whole group with choir C. A game can add three files in order. Start with A, then add B−A and finally C−B. If the compressor turns the band down when the choir enters, C−B carries that change too.')}</p>
       ${ps(String.raw`.\aya-score.exe build examples/aurora.score.json song.aya

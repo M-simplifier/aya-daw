@@ -41,6 +41,9 @@ jobs:
       - name: Compare PCM16 loops and transitions against independent renders
         shell: pwsh
         run: node tests/loop/run.mjs .work/release-bin/aya-score.exe
+      - name: Verify MCP planning and byte parity with the CLI
+        shell: pwsh
+        run: node tests/mcp/smoke.mjs .work/release-bin/aya-score.exe
       - name: Check immutable editing, compile ordering, and DOM consumers
         shell: pwsh
         run: node --test tests/ui/*.test.mjs
@@ -50,3 +53,6 @@ jobs:
       - name: Build the complete package from the tracked source tree
         shell: pwsh
         run: ./scripts/package.ps1 -SkipBuild
+      - name: Check the packaged loop against the website
+        shell: pwsh
+        run: node site/check.mjs --prism dist/Prism.wav

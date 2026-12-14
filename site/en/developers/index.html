@@ -19,7 +19,7 @@
   <link rel="icon" href="../../assets/mark.svg">
   <link rel="stylesheet" href="../../style.css">
   <script defer src="../../main.js"></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.4.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Aya","softwareVersion":"0.5.0","applicationCategory":"MultimediaApplication","operatingSystem":"Windows x64","downloadUrl":"https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/Aya-Windows-x64.zip","url":"https://m-simplifier.github.io/aya-daw/"}</script>
 </head>
 <body class="technical">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -39,7 +39,7 @@
   <section class="cover tech-cover">
     <div class="wrap demonstration">
       <div>
-      <p class="tag">Aya <span>/</span> Developer guide <span>/</span> v0.4.0</p>
+      <p class="tag">Aya <span>/</span> Developer guide <span>/</span> v0.5.0</p>
       <h1>One written F.<br>Two moments in time.</h1>
       <p class="lead">In Two Clocks, One Star, the same written F sounds on the left at 14.5 seconds and on the right at about 17.33 seconds. At 24 seconds the pianists meet again. Here is how Aya does it in Haskell.</p>
       <p class="hero-links"><a href="../../en/#listen">Compare the pianos →</a><a href="https://github.com/M-simplifier/aya-daw">GitHub <span aria-hidden="true">↗</span></a></p>
@@ -368,6 +368,16 @@ secondsToFrame seconds = round (seconds * fromIntegral sampleRate)</code></pre>
         </div>
       </div>
       <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/perform.rules.json">examples/perform.rules.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/performance.md">Events and rules <span aria-hidden="true">↗</span></a></p>
+      <h3 id="loop">Loop a piano for sixteen seconds</h3>
+      <p>Build Prism, check the period and total WAV size on the second line, then render into a new directory on the third.</p>
+      <figure class="listing">
+    <figcaption>PowerShell<button type="button" class="copy" hidden>Copy</button></figcaption>
+    <pre tabindex="0"><code>.\aya-score.exe build examples/prism.score.json prism.aya
+.\aya-score.exe loop prism.aya examples/prism.loop.json
+.\aya-score.exe loop prism.aya examples/prism.loop.json my-prism</code></pre>
+  </figure>
+      <p>Read all three mixes at the same frame. At twelve seconds the preview blends 20% piano, 45% piano with rhythm and 35% full mix. Send the same request to <code>aya_loop</code> over MCP.</p>
+      <p class="sources"><a href="https://github.com/M-simplifier/aya-daw/blob/main/examples/prism.loop.json">prism.loop.json <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/docs/loop.md">Levels and loop points <span aria-hidden="true">↗</span></a> <a href="https://github.com/M-simplifier/aya-daw/blob/main/src/Aya/Loop/Preview.hs">Preview.hs <span aria-hidden="true">↗</span></a></p>
       <h3>When the choir comes in, the band changes too</h3>
       <p>Call the band A, the band with bells B and the whole group with choir C. A game can add three files in order. Start with A, then add B−A and finally C−B. If the compressor turns the band down when the choir enters, C−B carries that change too.</p>
       <figure class="listing">

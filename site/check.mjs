@@ -18,6 +18,21 @@ const media = JSON.parse(read('media-sources.json'));
 const features = ['orbit','straight','second-swell'];
 const songs = [...features,'aurora', ...choices.map(n=>'chime-'+n), 'original','revised','east','west'];
 assert.equal(media.version,version);
+const {prism} = media;
+const loop = read('prism.wav');
+assert.equal(prism.sha256,hash(loop));
+assert.equal(prism.score,hash(sample('prism.score.json')));
+assert.equal(prism.request,hash(sample('prism.loop.json')));
+assert.equal(prism.sampleRate,48000);
+assert.equal(loop.length,44+4*768000);
+assert.equal(loop.readUInt16LE(20),1);
+assert.equal(loop.readUInt16LE(22),2);
+assert.equal(loop.readUInt32LE(24),48000);
+assert.equal(loop.readUInt16LE(34),16);
+const waypoints = JSON.parse(sample('prism.loop.json')).path.points;
+assert.deepEqual(prism.points,[...waypoints,[32,'felt']].map(([beat,state])=>({offsetFrame:beat*24000,state})));
+const previewIndex = process.argv.indexOf('--prism');
+if (previewIndex>=0) assert.equal(hash(readFileSync(process.argv[previewIndex+1])),prism.sha256);
 assert.deepEqual(Object.keys(media.music).sort(),[...songs].sort());
 const linked = new Set();
 let references=0, sources=0;
@@ -88,12 +103,17 @@ for (const {route,name,html} of files) {
     assert.ok(html.includes('data-take="1"'));
     assert.ok(html.includes('weave straight.aya examples/orbit.weave.json orbit.aya'));
     assert.match(html,/field render examples\/field\/second-swell\.json air\.wav breath/);
+    assert.match(html,/loop prism\.aya examples\/prism\.loop\.json my-prism/);
     assert.match(html,/audition iris\.aya examples\/audition\.json iris-listening/);
     assert.deepEqual([...html.matchAll(/data-jump="([\d.]+)"/g)].map(m=>+m[1]),[13.8,22]);
   } else {
     assert.deepEqual([...html.matchAll(/data-dial="([LR])"/g)].map(m=>m[1]),['L','R']);
     assert.deepEqual([...html.matchAll(/data-mode="([^"]+)"/g)].map(m=>m[1]),['orbit','straight']);
     assert.deepEqual([...html.matchAll(/data-seek="(\d+)"/g)].map(m=>+m[1]),[8,22,38]);
+    assert.match(html,/assets\/prism\.wav/);
+    const route = JSON.parse(html.match(/data-blend="([^"]+)"/)[1]);
+    assert.deepEqual(route.map(([at,,, ...mix])=>[at,...mix]),prism.points.map(({offsetFrame,state})=>
+      [offsetFrame/48000,...['felt','pulse','master'].map(key=>state===key ? 100 : state[key] ?? 0)]));
     for(const file of releaseNames) assert.ok(html.includes(`href="${release+file}"`));
     assert.equal((html.match(/data-slot=/g)??[]).length,8);
     assert.deepEqual([...html.matchAll(/data-jump="([\d.]+)"/g)].map(m=>+m[1]),[0,18.2,154.6]);
@@ -174,7 +194,7 @@ for (const next of [...song.conductor.tempos,{beat:384}]) {
 assert.equal(Math.round(seconds*48000),154.6*48000,'Return cue moved');
 assert.ok(song.clips.some(c=>c.track==='chime'&&c.at===384));
 assert.ok(media.music.aurora.pcm.frames>seconds*48000);
-console.log(`Site OK: ${files.length} pages, ${references} internal links, ${sources} source links, ${songs.length} audio files.`);
+console.log(`Site OK: ${files.length} pages, ${references} internal links, ${sources} source links, ${songs.length+1} audio files.`);
 
 for (const [flag,name] of [['--wav','aurora'],['--orbit','orbit'],['--straight','straight'],['--swell','second-swell']]) {
   const waveIndex = process.argv.indexOf(flag);
@@ -200,7 +220,7 @@ if (index!==-1) {
     assert.match(response.headers.get('content-type'),/^audio\/(mpeg|mp3)/);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()),read(file).subarray(0,768));
   }
-  for (const file of [...Object.keys(downloadable),'aurora.score.json', ...choices.map(n=>'chime-'+n+'.score.json')]) {
+  for (const file of ['prism.wav',...Object.keys(downloadable),'aurora.score.json', ...choices.map(n=>'chime-'+n+'.score.json')]) {
     const response = await fetch(new URL('assets/'+file,served));
     assert.equal(response.status,200);
     assert.equal(hash(Buffer.from(await response.arrayBuffer())),assetHash(file));

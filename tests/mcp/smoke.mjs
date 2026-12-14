@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -117,7 +117,7 @@ try {
   legacy.notify('notifications/initialized');
   const { tools } = (await legacy.request('tools/list')).result;
   assert.deepEqual(tools.map(tool => tool.name), ['aya_inspect', 'aya_schema', 'aya_query', 'aya_propose',
-    'aya_preview', 'aya_apply', 'aya_discard', 'aya_save', 'aya_export', 'aya_perform', 'aya_merge']);
+    'aya_preview', 'aya_apply', 'aya_discard', 'aya_save', 'aya_export', 'aya_perform', 'aya_merge', 'aya_loop']);
   assert(tools.every(tool => tool.inputSchema.type === 'object'));
   assert.equal((await legacy.request('tools/call', { name: 'run_command' })).error.code, -32602);
   assert.equal((await legacy.request('resources/read', { uri: 'file:///secret' })).error.code, -32601);
@@ -226,6 +226,31 @@ try {
   const savedManifest = JSON.parse(await readFile(exported.manifestFile, 'utf8'));
   assert.deepEqual(savedManifest.files, exported.manifest.files);
   assert.equal(readWave(await readFile(join(exported.directory, 'master.wav'))).pcm.length, 24000 * 6);
+
+  const loopRequest = {rmsDbfs:-18,range:{unit:'seconds',start:0,end:1},
+    states:[{id:'soft',mute:[bell.id]}], path:{unit:'frames',points:
+      Array.from({length:20},(_,i)=>[i*2400,{master:100-i-1,soft:i+1}])}};
+  const oldFiles = await readdir(work + '-2');
+  assert.deepEqual(await legacy.tool('aya_schema',{kind:'loop'}),cli('schema','loop'));
+  const planned = await legacy.tool('aya_loop',{request:loopRequest,planOnly:true});
+  assert.equal(planned.sessionRevision,1);
+  assert.equal(planned.fitsExportLimit,true);
+  assert.equal(planned.plan.wavBytes,3*(44+4*48000));
+  assert.equal(planned.plan.preview.points.length,16);
+  assert.equal(planned.plan.preview.pointCount,21);
+  assert.deepEqual(planned.plan.files.map(f=>f.muteCount),[0,1]);
+  assert.equal((await legacy.call('aya_loop',{request:loopRequest,output:source})).isError,true);
+  assert.equal((await legacy.call('aya_loop',{request:{...loopRequest,states:[]}})).isError,true);
+  assert.deepEqual(await readdir(work + '-2'),oldFiles);
+  const loop = await legacy.tool('aya_loop',{request:loopRequest});
+  assert.equal(loop.manifest.wavBytes,planned.plan.wavBytes);
+  assert.deepEqual(loop.manifest.preview,planned.plan.preview);
+  const file = join(run,'loop.json'), bundle = join(run,'cli-loop');
+  await writeFile(file,JSON.stringify(loopRequest));
+  assert.deepEqual(cli('loop',saved.file,file,bundle),JSON.parse(await readFile(loop.manifestFile)));
+  for (const wav of ['master.wav','state-soft.wav','preview.wav']) {
+    assert.deepEqual(await readFile(join(loop.directory,wav)),await readFile(join(bundle,wav)));
+  }
 
   const performance = await legacy.tool('aya_perform', {
     rules: { version: 1, rules: [{ id: 'echo', on: 'hit', track: bell.id, pattern: 'bell-riff' }], silenceOn: 'stop' },

@@ -131,6 +131,25 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not render Aurora.' }
 $auroraReport = $auroraResult | ConvertFrom-Json
 if ($auroraReport.clippedSamples -ne 0 -or $auroraReport.peak -le 0) { throw 'Aurora clipped or was silent.' }
 Copy-Item -LiteralPath $aurora -Destination $ayaReleaseProject -Force
+$prismProject = Join-Path $scoreExamples 'prism.aya'
+$prismRequest = Join-Path $scoreExamples 'prism.loop.json'
+$prismMixes = Join-Path $scoreExamples 'prism-mixes'
+& $ayaPackagedScore build (Join-Path $scoreExamples 'prism.score.json') $prismProject
+if ($LASTEXITCODE -ne 0) { throw 'Could not build Prism.' }
+$prismPlan = & $ayaPackagedScore loop $prismProject $prismRequest | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Could not plan the Prism loop.' }
+$prism = & $ayaPackagedScore loop $prismProject $prismRequest $prismMixes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $prism.lengthFrames -ne 768000 -or $prism.files.Count -ne 3) {
+  throw 'Expected three 16-second Prism mixes.'
+}
+$delivered = (Get-ChildItem -LiteralPath $prismMixes -File -Filter '*.wav' | Measure-Object -Sum Length).Sum
+if ($prismPlan.wavBytes -ne $delivered) { throw 'Prism WAV size differs from its plan.' }
+$prismWave = Join-Path $ayaRoot 'dist\Prism.wav'
+$prismScore = Join-Path $ayaRoot 'dist\prism.aya'
+$prismSettings = Join-Path $ayaRoot 'dist\prism.loop.json'
+Copy-Item -LiteralPath (Join-Path $prismMixes 'preview.wav') -Destination $prismWave -Force
+Copy-Item -LiteralPath $prismProject -Destination $prismScore -Force
+Copy-Item -LiteralPath $prismRequest -Destination $prismSettings -Force
 $ayaZip = Join-Path $ayaRoot 'dist\Aya-Windows-x64.zip'
 Compress-Archive -LiteralPath $ayaStage -DestinationPath $ayaZip -Force
 $ayaReleaseDemoWave = Join-Path $ayaRoot 'dist\Fold-and-Bronze.wav'
@@ -138,7 +157,7 @@ $ayaReleaseDemoProject = Join-Path $ayaRoot 'dist\fold-and-bronze.aya'
 Copy-Item -LiteralPath $ayaDemoWave -Destination $ayaReleaseDemoWave -Force
 Copy-Item -LiteralPath $ayaDemoProject -Destination $ayaReleaseDemoProject -Force
 $ayaChecksums = @()
-foreach ($ayaAsset in @($ayaZip,$ayaReleaseWave,$ayaReleaseProject,$ayaReleaseDemoWave,$ayaReleaseDemoProject)) {
+foreach ($ayaAsset in @($ayaZip,$ayaReleaseWave,$ayaReleaseProject,$ayaReleaseDemoWave,$ayaReleaseDemoProject,$prismWave,$prismScore,$prismSettings)) {
   $ayaChecksums += ((Get-FileHash -LiteralPath $ayaAsset -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+(Split-Path $ayaAsset -Leaf))
 }
 [System.IO.File]::WriteAllText((Join-Path $ayaRoot 'dist\SHA256SUMS.txt'),($ayaChecksums -join "`n")+"`n",[System.Text.UTF8Encoding]::new($false))

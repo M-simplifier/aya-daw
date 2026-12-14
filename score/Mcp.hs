@@ -6,6 +6,7 @@ import Aya.Compile (compiledBusIds, compiledProject, compiledResolved, compiledT
 import qualified Aya.Conductor as Clock
 import qualified Aya.Edit as Edit
 import qualified Aya.Export as Export
+import qualified Aya.Loop as Loop
 import qualified Aya.Performance as Performance
 import Aya.Project
 import qualified Aya.Session as Session
@@ -102,7 +103,7 @@ openWorkspace requested = do
             Left issue | isAlreadyExistsError issue -> createFresh root base (ordinal + 1)
             Left issue -> reject "workspace" "io" (Text.pack (ioeGetErrorString issue))
 
-data Tool = Inspect | Schema | Query | Propose | Preview | Apply | Discard | Save | Export | Perform | Merge
+data Tool = Inspect | Schema | Query | Propose | Preview | Apply | Discard | Save | Export | Perform | Merge | LoopTool
   deriving (Eq, Enum, Bounded)
 
 tools :: [Tool]
@@ -124,11 +125,12 @@ toolName tool = case tool of
   Export -> "aya_export"
   Perform -> "aya_perform"
   Merge -> "aya_merge"
+  LoopTool -> "aya_loop"
 
 data Page = Page !Int !Int
 data Section = Tracks | Patterns | Markers | Buses
 data Collection = Notes | Clips | Crossing | Omitted | AutomationLanes | ScopeMarkers
-data SchemaKind = EditSchema | ExportSchema | PerformanceSchema
+data SchemaKind = EditSchema | ExportSchema | PerformanceSchema | LoopSchema
 
 data Command
   = ReadProject !Section !Page
@@ -140,6 +142,7 @@ data Command
   | CommitProposal !Text
   | DiscardProposal !Text
   | SaveProject
+  | RenderLoop !Loop.LoopRequest !Bool
   | ExportProject !Export.ExportRequest
   | RenderPerformance !Performance.PerformanceRules !Performance.PerformanceEvents !Export.ExportRequest
 
@@ -165,6 +168,7 @@ parseCommand tool args = do
     Apply -> CommitProposal <$> args .: "proposalId"
     Discard -> DiscardProposal <$> args .: "proposalId"
     Save -> pure SaveProject
+    LoopTool -> RenderLoop <$> args .: "request" <*> args .:! "planOnly" .!= False
     Export -> ExportProject <$> parseExport
     Perform -> RenderPerformance <$> args .: "rules" <*> args .: "events" <*> parseExport
   where
@@ -189,7 +193,7 @@ collections = [("notes", Notes), ("clips", Clips), ("crossing", Crossing), ("omi
   ("automation", AutomationLanes), ("markers", ScopeMarkers)]
 
 schemas :: [(Text, SchemaKind)]
-schemas = [("edit", EditSchema), ("export", ExportSchema), ("performance", PerformanceSchema)]
+schemas = [("edit", EditSchema), ("export", ExportSchema), ("performance", PerformanceSchema), ("loop", LoopSchema)]
 
 collectionKey :: Collection -> Key
 collectionKey collection = case collection of
@@ -219,6 +223,7 @@ execute session command = case command of
     EditSchema -> Edit.editSchema
     ExportSchema -> Export.exportSchema
     PerformanceSchema -> Performance.performSchema
+    LoopSchema -> Loop.loopSchema
   ReadScope selection collection page proposalId -> do
     project <- maybe (pure base) (fmap proposalScore . findProposal session) proposalId
     result <- checked (Edit.query project selection)
@@ -270,6 +275,19 @@ execute session command = case command of
     (directory, ()) <- publish (workspace session) "save" size $ \stage ->
       fileIO "output" (LBS.writeFile (stage </> "project.aya") encoded)
     reply session (object ["file" .= (directory </> "project.aya"), "sessionRevision" .= sessionRevision session])
+  RenderLoop request planOnly -> do
+    let (compilation, audioPlan) = current session
+    prepared <- checked (Loop.planLoop compilation audioPlan request)
+    let size = Loop.loopWaveBytes prepared
+        fits = size <= 256 * mebibyte
+    if planOnly then reply session $ object
+      [ "sessionRevision" .= sessionRevision session, "fitsExportLimit" .= fits
+      , "plan" .= renderSummary (Loop.loopReport prepared) ]
+    else do
+      unless fits $ reject "loop" "capacity" "Use a shorter range or fewer mixes to fit 256 MiB per loop."
+      (directory, manifest) <- publish (workspace session) "loop" size $ \stage ->
+        ExceptT (Loop.writeLoop (stage </> "audio") prepared)
+      reply session (exportResult session directory manifest [])
   ExportProject request -> do
     (directory, manifest) <- publishRender session "export" (current session) request
     reply session (exportResult session directory manifest [])
@@ -369,13 +387,23 @@ exportResult session directory manifest more = object $ more ++
   , "sessionRevision" .= sessionRevision session, "manifest" .= renderSummary manifest ]
 
 renderSummary :: Value -> Value
-renderSummary manifest = Object $ foldr Keys.delete (jsonFields manifest) ["markers", "files"] `Keys.union`
-  Keys.fromList ["files" .= Vector.take 32 files, "fileCount" .= Vector.length files,
-    "markers" .= Vector.take 16 markers, "markerCount" .= Vector.length markers]
+renderSummary manifest = Object $ summarize "files" "fileCount" 32
+  $ summarize "markers" "markerCount" 16 $ summarize "beats" "beatCount" 16
+  $ Keys.mapWithKey nested (jsonFields manifest)
   where
-    fields = jsonFields manifest
-    files = arrayAt "files" fields
-    markers = arrayAt "markers" fields
+    nested "preview" (Object fields) = Object (summarize "points" "pointCount" 16 fields)
+    nested "files" (Array files) = Array (Vector.map file files)
+    nested _ value = value
+    -- A request can repeat 64 long Unicode track IDs across eight states.
+    -- The complete mute lists remain in the on-disk manifest.
+    file (Object fields) = Object (summarize "mute" "muteCount" 8 fields)
+    file value = value
+    summarize key count limit fields
+      | Keys.member key fields =
+          let items = arrayAt key fields
+          in Keys.insert count (toJSON (Vector.length items))
+             $ Keys.insert key (Array (Vector.take limit items)) fields
+      | otherwise = fields
 
 audioContent :: FilePath -> SessionIO Value
 audioContent path = do
@@ -451,7 +479,7 @@ toolSchema :: Tool -> (Text, [Text], [Pair])
 toolSchema tool = case tool of
   Inspect -> ("Summarize the current song and list its tracks, source patterns, markers or buses.", [],
     "section" .= options (map fst sections) : pageProperties)
-  Schema -> ("Get Aya's edit, export or performance request reference and examples.", [],
+  Schema -> ("Get Aya's edit, export, loop or performance request reference and examples.", [],
     ["kind" .= options (map fst schemas)])
   Query -> ("Inspect a bounded selection; returns resolved note IDs, the edit revision and frame bounds. Choose a collection to page.", ["scope"],
     ["scope" .= scopeObject, "collection" .= options (map fst collections), "proposalId" .= string] ++ pageProperties)
@@ -466,6 +494,8 @@ toolSchema tool = case tool of
   Apply -> ("Apply a reviewed proposal to the in-memory working score. Generates a revision and expires pending proposals.", ["proposalId"], ["proposalId" .= string])
   Discard -> ("Drop a pending proposal and free its slot in this session.", ["proposalId"], ["proposalId" .= string])
   Save -> ("Write the current in-memory score to a new .aya copy in the work directory.", [], [])
+  LoopTool -> ("Plan or write synchronized 48 kHz PCM16 mixes with a folded tail and optional weighted preview. Set planOnly to check timing and bytes without writing.", ["request"],
+    ["request" .= Loop.loopSchema, "planOnly" .= object ["type" .= String "boolean", "default" .= False]])
   Export -> ("Write the current mix or stems as WAV plus a manifest. Use aya_schema (export) for ranges, loop tails, targets and cues.", [], ["request" .= Export.exportSchema])
   Perform -> ("Replay a deterministic event take and export it using the current score. Use aya_schema (performance) for the rules and events format.", ["rules", "events"],
     ["rules" .= ruleDocument, "events" .= eventDocument, "request" .= Export.exportSchema])

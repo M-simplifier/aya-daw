@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "screenshots": [
     {
       "file": "aya-studio.jpg",
@@ -304,5 +304,53 @@
         0
       ]
     }
+  },
+  "prism": {
+    "sha256": "8e25d4da1cb2f875ce96f6dac68e2a706852205e80599c5da665ffa9460ec58b",
+    "score": "efb37b6c7e775271839941f16663ee233b2ed3f67023832f49bc62ea9581965a",
+    "request": "e3896f31a8647f95117e59ebb331adb96c85a1e89c85b50814faff72bb01a37b",
+    "sampleRate": 48000,
+    "points": [
+      {
+        "offsetFrame": 0,
+        "state": "felt"
+      },
+      {
+        "offsetFrame": 96000,
+        "state": "felt"
+      },
+      {
+        "offsetFrame": 240000,
+        "state": "pulse"
+      },
+      {
+        "offsetFrame": 288000,
+        "state": "pulse"
+      },
+      {
+        "offsetFrame": 384000,
+        "state": "master"
+      },
+      {
+        "offsetFrame": 480000,
+        "state": "master"
+      },
+      {
+        "offsetFrame": 576000,
+        "state": {
+          "felt": 20,
+          "master": 35,
+          "pulse": 45
+        }
+      },
+      {
+        "offsetFrame": 720000,
+        "state": "felt"
+      },
+      {
+        "offsetFrame": 768000,
+        "state": "felt"
+      }
+    ]
   }
 }

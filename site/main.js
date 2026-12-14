@@ -13,6 +13,36 @@
   };
 
   function syncDiagram(root) {
+    const prism = root.closest('.prism');
+    if (prism) {
+      const route = JSON.parse(prism.querySelector('[data-blend]').dataset.blend);
+      const cursor = prism.querySelector('[data-cursor]');
+      const labels = all(prism,'.shares b');
+      const repeat = prism.querySelector('[data-repeat]');
+      const audio = root.querySelector('audio');
+      repeat.hidden = false;
+      repeat.addEventListener('click',() => {
+        audio.loop = !audio.loop;
+        repeat.setAttribute('aria-pressed',String(audio.loop));
+      });
+      prism.querySelector('.shares').hidden = false;
+      return time => {
+        const i = route.findIndex(point=>point[0]>time);
+        const k = i<0 ? route.length-1 : Math.max(1,i);
+        const a = route[k-1], b = route[k];
+        const u = Math.min(1,Math.max(0,(time-a[0])/(b[0]-a[0])));
+        const at = n => a[n]+u*(b[n]-a[n]);
+        cursor.setAttribute('transform','translate('+at(1)+' '+at(2)+')');
+        // Round cumulative boundaries so the printed percentages sum to 100.
+        let total = 0;
+        labels.forEach((label,index)=>{
+          const previous = Math.round(total);
+          total += at(3+index);
+          const value = (Math.round(total)-previous)+'%';
+          if (label.textContent !== value) label.textContent = value;
+        });
+      };
+    }
     const proof = root.closest('.proof');
     if (proof) {
       const needle = proof.querySelector('.needle');
@@ -93,7 +123,7 @@
       update();
     });
     for (const type of ['loadedmetadata','durationchange','timeupdate','seeked']) audio.addEventListener(type,update);
-    if (root.closest('.proof') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (root.closest('.proof,.prism') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       let frame;
       function animate() {
         diagram(audio.currentTime);

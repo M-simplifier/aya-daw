@@ -401,3 +401,32 @@ pre:focus-visible { outline-offset:-4px; }
   .period button[aria-pressed=true], .switch button[aria-pressed=true] { outline:2px solid Highlight; }
   input[type=range] { appearance:auto; }
 }
+
+/* Prism */
+.prism {
+  color:white; background:radial-gradient(ellipse at 74% 50%,#322954 0%,transparent 54%),#191b32;
+  border-top:1px solid #393957;
+}
+.prism-grid {
+  display:grid; grid-template-columns:46% 49%; justify-content:space-between;
+  align-items:center; padding-block:var(--space); gap:48px 0;
+}
+.prism .tag,.prism-tools { color:#b9efdb; }
+.prism h2 { font-size:clamp(38px,4.35vw,66px); }
+.prism h2:lang(ja) { font-size:clamp(30px,4.05vw,60px); }
+.prism .player { margin-block:30px 18px; --accent:#a1efdb; }
+.prism-tools,.prism .shares:not([hidden]) {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px 20px; font-size:.95rem;
+}
+.prism-tools button { border-radius:2em; border:1px solid #717595; padding:.3em .9em; }
+.prism-tools button[aria-pressed=true] { color:#171a32; background:#b9efdb; }
+.prism figure { text-align:center; }
+.prism svg { width:100%; font:600 23px sans-serif; }
+.prism figcaption { color:var(--fog); font-size:.92rem; margin-top:8px; }
+.prism .shares:not([hidden]) { justify-content:center; margin-top:14px; gap:6px 14px; }
+.prism .shares b { display:inline-block; width:4ch; text-align:right; font:1em var(--mono); }
+@media (max-width:800px) {
+  .prism-grid { grid-template-columns:100%; }
+  .prism figure { width:min(100%,540px); margin-inline:auto; }
+  .prism .shares:not([hidden]) { font-size:.8rem; }
+}
