@@ -1,12 +1,25 @@
 # Aya
 
-[二台のピアノを聴き比べる](https://m-simplifier.github.io/aya-daw/) · [Windows 版を入手](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [English](README.md) · [0.4.0 の変更点](docs/releases/v0.4.0.md)
+[二台のピアノを聴き比べる](https://m-simplifier.github.io/aya-daw/) · [Windows 版を入手](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [English](README.md) · [0.5.0 の変更点](docs/releases/v0.5.0.md)
 
 **三度出てくる旋律の、三度目だけを変える。**
 
 Aya は、音符も、音符を生む規則も、演奏するたびに変わる一音も、一つの曲に書き込める音楽制作ソフトです。画面で音符を動かしても、AI と一緒に譜面を直しても、同じ Haskell の音源で聴けます。
 
 [![制作画面で開いた AURORA](https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg)](https://m-simplifier.github.io/aya-daw/)
+
+## 曲を止めずに編成を変える
+
+[新曲「Prism」を聴く](https://m-simplifier.github.io/aya-daw/#prism)と、ピアノの上にドラムが入り、8秒でガラスの音が跳ねます。16秒で最初の一音へ。ゲームでプレイヤーが途中で引き返したら、曲は先へ進めたままピアノだけに戻せます。
+
+Windows 版の `examples/prism-mixes` に、同じ長さの3編成と試聴用の `preview.wav` を収録しました。`examples/prism.loop.json` の24拍目の比率を変えて、展開したフォルダーで次の2行を試してください。1行目で長さと容量を確認し、2行目で新しいフォルダーへ書き出します。
+
+```powershell
+.\aya-score.exe loop examples/prism.aya examples/prism.loop.json
+.\aya-score.exe loop examples/prism.aya examples/prism.loop.json my-prism
+```
+
+[ゲームで混ぜる方法](docs/loop.md) · [MCP からの書き出し](docs/mcp.md) · [譜面](examples/prism.score.json)
 
 ## 同じファを、いつ弾くか
 
@@ -20,7 +33,7 @@ Windows 版の ZIP を書き込み可能なフォルダーに展開し、**Launc
 
 ドラムに合わせて八分音符を八つ数えてみてください。鐘が次に鳴るのは、十三個目の八分音符を過ぎたところ。小節の頭と鐘がもう一度そろう 20.8 秒で、合唱がその三音を歌い始めます。声も弦も、弓でこするガラスも、十八のパートすべてを Aya で鳴らしました。
 
-[原曲の WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.wav) · [聴きどころと作り方](docs/music.md) · [音源の仕組み](docs/instruments.md)
+[原曲の WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/aurora.wav) · [聴きどころと作り方](docs/music.md) · [音源の仕組み](docs/instruments.md)
 
 ## 一度目の歌い出しだけを変える
 

@@ -64,8 +64,9 @@ $clock | ConvertTo-Json -Depth 16 | Set-Content clock.json -Encoding utf8
 
 ## 次の操作を選ぶ
 
-`capabilities` が利用可能なコマンドと書式を返します。`schema` の後ろに `score`、`mixer`、`conductor`、`edit`、`perform`、`export`、`master` のどれかを付けてください。返る JSON には機能ごとに項目の説明や例、制限があります。
+`capabilities` が利用可能なコマンドと書式を返します。`schema` の後ろに `score`、`mixer`、`conductor`、`edit`、`perform`、`export`、`master`、`audition`、`weave`、`loop` のどれかを付けてください。返る JSON には機能ごとに項目の説明や例、制限があります。
 
 - 提案だけを聴きたいときは [query、propose、preview、apply](edit.md) を使います。話し合いながら続ける場合は [MCP](mcp.md) で同じ曲に接続できます。
+- ゲーム用に同じ長さの編成を揃えるには [loop](loop.md) を使います。`.\aya-score.exe loop examples/prism.aya examples/prism.loop.json` で容量と時間を確認できます。末尾に新しい出力先を付けると48 kHzステレオPCM16で書き出します。
 - 出来事の時刻や強さを曲に写すには [perform](performance.md)、映像の区間やループを取り出すには [export](export.md) を使います。
 - 旋律と環境音を別々の WAV にして [analyze](analysis.md) に渡すと、音の重なる時刻と帯域を探せます。信頼できる外部エフェクトは [clap](clap.md) から指定します。

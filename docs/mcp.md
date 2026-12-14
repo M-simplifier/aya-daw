@@ -34,7 +34,7 @@ Codex を開き、`/mcp` で `aya-take` のツールが使えることを確認�
 | ツール | 引数と結果 |
 | --- | --- |
 | `aya_inspect` | 曲の大きさと現在の版を返します。`section` で `tracks`、`patterns`、`markers`、`buses` を選べます。 |
-| `aya_schema` | `kind` が `edit`、`export`、`performance` のいずれか。要求の構造と例を返します。 |
+| `aya_schema` | `kind` が `edit`、`export`、`loop`、`performance` のいずれか。要求の構造と例を返します。 |
 | `aya_query` | `scope` を調べます。`collection` は `notes`、`clips`、`crossing`、`omitted`、`automation`、`markers`。`proposalId` を指定すると候補の譜面を調べます。 |
 | `aya_propose` | `request` に選択範囲と操作を渡します。プレビュー用の `proposalId` と差分の最初の16件が返ります。 |
 | `aya_merge` | `proposalIds` に同じ版の候補を2〜6件指定します。合成できれば、その候補を新しい `proposalId` に置き換え、差分の最初の16件を返します。 |
@@ -42,9 +42,27 @@ Codex を開き、`/mcp` で `aya-take` のツールが使えることを確認�
 | `aya_apply` / `aya_discard` | `proposalId` を使って案を適用するか、候補から外します。 |
 | `aya_save` | 現在の版を新しい `project.aya` に保存します。 |
 | `aya_export` | 現在の版のミックスやステムを書き出します。`request` は [書き出しの設定](export.md) と共通です。省くとマスターの PCM24 WAV になります。 |
+| `aya_loop` | 現在の版から同じ長さの編成を揃えます。`request` に [loop の設定](loop.md) を指定します。`planOnly` が `true` なら時間と容量だけを調べます。 |
 | `aya_perform` | `rules` と `events` を現在の曲に当てはめ、演奏結果を WAV にします。`request` で範囲やステムを指定できます。 |
 
 絶対時刻は先頭がゼロです。`beats` は四分音符単位、`seconds` は秒、`frames` は 48,000 Hz のフレームで、終点は範囲に含みません。小節番号 `startBar` は1から数えます。`aya_query` と `aya_inspect` は `limit` 件を返し、続きを見るときは `nextOffset` を次の `offset` に渡します。ステムやキューの全一覧は、書き出し先の `manifest.json` で確認できます。
+
+`examples/prism.aya` を開いて、`aya_loop` に次の引数を渡してみてください。
+
+```json
+{
+  "planOnly": true,
+  "request": {
+    "rmsDbfs": -18,
+    "states": [{"id": "soft", "mute": ["glass","halo"]}],
+    "path": {"unit":"beats","points":[[0,"soft"],[16,"master"]]}
+  }
+}
+```
+
+`plan.lengthFrames` が一周、`plan.wavBytes` が試聴を含むWAVの合計容量です。`fitsExportLimit` は1回の上限に収まるかを示します。セッションの残量やディスクの空き容量は含みません。計画だけなら出力枠を使いません。
+
+同じ `sessionRevision` で `planOnly` を `false` にするか省略すると、書き出し先の `directory` と `manifestFile` が返ります。要約では拍、マーカー、試聴の地点を先頭16件ずつ、各編成の `mute` を8件まで示します。全件数は `beatCount`、`markerCount`、`preview.pointCount`、各ファイルの `muteCount` にあります。全件は `manifest.json` に残ります。
 
 `aya_perform` では、たとえば同じ曲の `bell-riff` をイベントで呼び出し、停止の合図から無音にする WAV を作れます。演奏後も `aya_save` は編集で採用した譜面を保存します。
 

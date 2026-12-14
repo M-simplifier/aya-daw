@@ -1,12 +1,25 @@
 # Aya
 
-[Listen and play with the score](https://m-simplifier.github.io/aya-daw/en/) · [Windows x64](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [日本語](README.ja.md) · [0.4.0 release notes](docs/releases/v0.4.0.md)
+[Listen and play with the score](https://m-simplifier.github.io/aya-daw/en/) · [Windows x64](https://github.com/M-simplifier/aya-daw/releases/latest/download/Aya-Windows-x64.zip) · [日本語](README.ja.md) · [0.5.0 release notes](docs/releases/v0.5.0.md)
 
 **Change one entrance of a melody. Let its other appearances remember the original.**
 
 Aya is a local composition studio for Windows. A note can belong to a written phrase, a mathematical pattern or a performance triggered by an event. Arrange those sources together, play them through native Haskell instruments and keep individual changes editable. The graphical studio, the JSON command line and the MCP server share the compiler and audio engine.
 
 [![AURORA in the Aya editor](https://m-simplifier.github.io/aya-daw/assets/aya-studio.jpg)](https://m-simplifier.github.io/aya-daw/en/)
+
+## Change the arrangement while the music keeps playing
+
+[Listen to Prism](https://m-simplifier.github.io/aya-daw/en/#prism). Drums join the piano. Glass rings out at eight seconds. The piece wraps at sixteen. If the player turns back, you can return to solo piano anywhere in the phrase.
+
+The Windows ZIP includes three synchronized stereo PCM16 mixes and a playable `preview.wav` in `examples/prism-mixes`. Try changing the weights at beat 24 in `examples/prism.loop.json`. From the extracted folder, check the duration and disk space, then write to a new directory.
+
+```powershell
+.\aya-score.exe loop examples/prism.aya examples/prism.loop.json
+.\aya-score.exe loop examples/prism.aya examples/prism.loop.json my-prism
+```
+
+[Mix the files in a game](docs/loop.en.md) · [Score](examples/prism.score.json) · [Loop request](examples/prism.loop.json)
 
 ## One score, two clocks
 
@@ -17,7 +30,7 @@ Aya is a local composition studio for Windows. A note can belong to a written ph
 ## Hear the first change
 
 1. Extract the ZIP to a writable folder and double-click **Launch.cmd**. The editor opens in your browser. Playback uses a local native worker. The controls are in Japanese.
-2. Open **AURORA** and press Space. A bell sounds every 13 eighth notes against a bar of eight. At 0:20.8 they meet on the downbeat and the choir takes the melody. All 18 tracks are synthesized in Aya. [Listen to the original WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.4.0/aurora.wav).
+2. Open **AURORA** and press Space. A bell sounds every 13 eighth notes against a bar of eight. At 0:20.8 they meet on the downbeat and the choir takes the melody. All 18 tracks are synthesized in Aya. [Listen to the original WAV](https://github.com/M-simplifier/aya-daw/releases/download/v0.5.0/aurora.wav).
 3. Select the pink clip at bar 14 on **Aurora**, the second track. Choose **With AI**, **2半音上げる** (up two semitones), **例を試す**, then **差分を表示**. Switch between **A** and **B** to hear the first eight bars of the choir with the band. The example runs locally. You can also copy a request for a model you choose and paste its proposal back.
 4. Accept with **この提案を採用** or discard with **採用せず閉じる**. Ctrl+Z undoes the accepted edit. **保存** downloads the editable `.aya` file, with imported samples embedded. **開く** opens it. Save your work and run **Close.cmd** to stop the local service.
 
@@ -44,7 +57,7 @@ From PowerShell in the extracted folder, try a single change to the third repeti
 | Ask for a change to one passage | [Scoped edits and A/B audio](docs/edit.md) · [MCP](docs/mcp.md) |
 | Score a moving picture or replay game events | [Conductor](docs/conductor.md) · [Event performances](docs/performance.md) |
 | Make room for a lead, print stems or deliver a loop | [Mixer](docs/mixer.md) · [WAV bundles](docs/export.md) · [Loudness and masking](docs/analysis.md) |
-| Change instrumentation in a game while the music keeps playing | [Aligned PCM16 mixes and a playable transition](docs/loop.md) · [Example](examples/orbit.loop.json) |
+| Change instrumentation in a game while the music keeps playing | [Aligned PCM16 mixes and a playable transition](docs/loop.en.md) · [Example](examples/orbit.loop.json) |
 | Process a file with a trusted external effect | [Offline CLAP host](docs/clap.md) |
 | Follow a note into the engine | [Architecture](docs/architecture.md) · [HTTP and project format](docs/INTERFACES.md) · [Renderer measurements](docs/render-engine.md) |
 
